@@ -1,5 +1,7 @@
 //! 16x16 pictures, one character per pixel.
 
+pub use ruztpi_icons::CHECK;
+
 pub fn color(b: u8) -> Option<u32> {
     Some(match b {
         b'#' => 0x000000,
@@ -87,46 +89,6 @@ pub const TOOLS: [[&str; 16]; 11] = [
     ],
 ];
 
-pub const CHECK: [&str; 6] = [
-    "      #",
-    "     ##",
-    "#   ## ",
-    "## ##  ",
-    " ###   ",
-    "  #    ",
-];
-/// Folder and picture file in the Open dialog.
-pub const FOLDER: [&str; 11] = [
-    "  ####          ",
-    " #yyyy#         ",
-    "#yyyyyy#######  ",
-    "#yoyoyoyoyoyoy# ",
-    "#oyoyoyoyoyoyo# ",
-    "#yoyoyoyoyoyoy# ",
-    "#oyoyoyoyoyoyo# ",
-    "#yoyoyoyoyoyoy# ",
-    "#oyoyoyoyoyoyo# ",
-    "#yoyoyoyoyoyoy# ",
-    "############### ",
-];
-pub const APP: [&str; 16] = [
-    "                ",
-    "################",
-    "#wwwwwwwwwwwwww#",
-    "#wccccccccccccw#",
-    "#wccccccccyyccw#",
-    "#wccccccccyyccw#",
-    "#wccccgcccccccw#",
-    "#wcccgggccccccw#",
-    "#wccgggggccgccw#",
-    "#wcgggggggggggw#",
-    "#wggggggggggggw#",
-    "#wggggggggggggw#",
-    "#wwwwwwwwwwwwww#",
-    "################",
-    "                ",
-    "                ",
-];
 
 #[cfg(test)]
 mod tests {

@@ -135,24 +135,6 @@ impl Canvas {
         (y1 > 0).then(|| Rect::new(x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32))
     }
 
-    /// Dotted rectangle that marks the keyboard focus.
-    pub fn focus(&mut self, r: Rect, c: u32) {
-        for x in r.x..r.x + r.w {
-            for y in [r.y, r.y + r.h - 1] {
-                if (x + y) & 1 == 0 {
-                    self.set(x, y, c);
-                }
-            }
-        }
-        for y in r.y..r.y + r.h {
-            for x in [r.x, r.x + r.w - 1] {
-                if (x + y) & 1 == 0 {
-                    self.set(x, y, c);
-                }
-            }
-        }
-    }
-
     fn blend(&mut self, x: i32, y: i32, c: u32, a: u8) {
         if a == 0 || x < 0 || y < 0 || x >= self.w || y >= self.h {
             return;
@@ -165,6 +147,15 @@ impl Canvas {
         };
         *d = mix(16) | mix(8) | mix(0);
     }
+}
+
+/// A push button with its caption.
+pub fn button(c: &mut Canvas, f: &mut Fonts, r: Rect, text: &str, down: bool) {
+    c.fill(r, FACE);
+    if down { c.pressed(r) } else { c.raised(r) }
+    let push = i32::from(down);
+    let x = r.x + (r.w - f.width(text)) / 2 + push;
+    f.text(c, x, r.y + (r.h - 14) / 2 + push, text, DARK);
 }
 
 struct Glyphs {
@@ -347,7 +338,6 @@ mod tests {
         assert!(c.px.iter().all(|&p| p == 1));
         c.fill(Rect::new(10, 10, 5, 5), 2);
         c.raised(Rect::new(-2, -2, 9, 9));
-        c.focus(Rect::new(-2, -2, 9, 9), 3);
     }
 
     #[test]

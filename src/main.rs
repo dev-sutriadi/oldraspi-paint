@@ -1,4 +1,3 @@
-mod dialog;
 mod doc;
 mod draw;
 mod files;
@@ -9,9 +8,9 @@ mod scroll;
 mod view;
 mod x;
 
-use dialog::{button, FileDialog, Outcome};
+use ruztpi_dialog::{FileDialog, FileIcon, Outcome};
 use doc::{intersect, span, Bitmap, Fill, History, MAX_SIDE};
-use draw::{Canvas, Fonts, Rect, DARK, FACE, LIGHT};
+use draw::{button, Canvas, Fonts, Rect, DARK, FACE, LIGHT};
 use menu::{tr, Cmd, Hit, Menu, State};
 use scroll::{Part, ScrollBar};
 use std::{
@@ -101,12 +100,11 @@ pub struct Typing {
 enum Next { New, Open, Shot(Duration), Exit }
 
 enum Dialog {
-    File(FileDialog),
+    File(Box<FileDialog>),
     /// A one-line question: title, the typed text, and what it is for.
     Prompt { kind: Ask, text: String, error: bool },
     /// Unsaved changes before `Next`.
     Unsaved(Next),
-    Overwrite(PathBuf),
     Message(String),
 }
 
@@ -475,9 +473,14 @@ impl App {
             _ => String::new(),
         };
         let title = if save { tr("Simpan sebagai", "Save As") } else { tr("Buka", "Open") };
-        let dialog = Dialog::File(FileDialog::new(dir, save, &name));
+        let files = if save {
+            FileDialog::save(&dir, &name).extensions(&["png", "bmp", "jpg", "jpeg"]).type_label("PNG, BMP, JPEG")
+        } else {
+            FileDialog::open(&dir).extensions(&["png", "bmp", "jpg", "jpeg", "gif"]).type_label("PNG, BMP, JPEG, GIF")
+        };
+        let dialog = Dialog::File(Box::new(files.icon(FileIcon::Picture).current(self.path.as_deref())));
         self.pending = then;
-        self.show_dialog(dialog, (dialog::W, dialog::H), title)
+        self.show_dialog(dialog, (ruztpi_dialog::WIDTH, ruztpi_dialog::HEIGHT), title)
     }
 
     /// Runs `next` now, or first asks about unsaved changes.
@@ -958,7 +961,7 @@ impl App {
             return match outcome {
                 Outcome::Stay => Ok(()),
                 Outcome::Cancel => self.close_dialog(),
-                Outcome::Choose(path) => self.chosen(path),
+                Outcome::Accept(path) => self.chosen(path),
             };
         }
         // Small dialogs: the number of the button that was used.
@@ -992,9 +995,8 @@ impl App {
                     }
                     None
                 }
-                (0x79 | 0x59, Dialog::Unsaved(_) | Dialog::Overwrite(_)) => Some(0),
+                (0x79 | 0x59, Dialog::Unsaved(_)) => Some(0),
                 (0x74 | 0x54 | 0x6e | 0x4e, Dialog::Unsaved(_)) => Some(1),
-                (0x74 | 0x54 | 0x6e | 0x4e, Dialog::Overwrite(_)) => Some(1),
                 _ => None,
             },
             _ => None,
@@ -1025,16 +1027,6 @@ impl App {
                     1 => self.proceed(next),
                     _ => Ok(()),
                 }
-            }
-            Dialog::Overwrite(path) => {
-                let path = path.clone();
-                self.close_dialog()?;
-                if button == 0 {
-                    self.finish_save(&path)?;
-                } else {
-                    self.pending = None;
-                }
-                Ok(())
             }
             Dialog::Prompt { kind, text, error } => {
                 let kind = *kind;
@@ -1068,18 +1060,13 @@ impl App {
 
     /// The file dialog returned a path.
     fn chosen(&mut self, path: PathBuf) -> Res<()> {
-        let save = matches!(&self.dialog, Some((_, Dialog::File(d))) if d.save);
+        let save = matches!(&self.dialog, Some((_, Dialog::File(d))) if d.is_save());
         self.close_dialog()?;
         if !save {
             return self.open(path);
         }
-        match files::target(&path) {
-            Some((full, _)) if full.exists() && Some(&full) != self.path.as_ref() => {
-                let title = tr("Timpa berkas?", "Replace file?");
-                self.show_dialog(Dialog::Overwrite(full), SMALL, title)
-            }
-            _ => self.finish_save(&path),
-        }
+        // The dialog already asked before replacing a file.
+        self.finish_save(&path)
     }
 
     /// Saves, then goes on with what was waiting for it.
@@ -1198,7 +1185,7 @@ impl App {
         let Some((surface, dialog)) = &mut self.dialog else { return };
         let (c, f) = (&mut surface.canvas, &mut self.fonts);
         if let Dialog::File(d) = dialog {
-            return d.draw(c, f);
+            return c.px.copy_from_slice(d.render());
         }
         c.fill(Rect::new(0, 0, c.w, c.h), FACE);
         let (text, labels): (String, Vec<&str>) = match dialog {
@@ -1206,14 +1193,6 @@ impl App {
             Dialog::Unsaved(_) => (
                 tr("Simpan perubahan pada gambar ini?", "Save the changes to this picture?").into(),
                 vec![tr("Ya", "Yes"), tr("Tidak", "No"), tr("Batal", "Cancel")],
-            ),
-            Dialog::Overwrite(path) => (
-                format!(
-                    "{} {}",
-                    path.file_name().unwrap_or_default().to_string_lossy(),
-                    tr("sudah ada. Timpa?", "exists. Replace it?")
-                ),
-                vec![tr("Ya", "Yes"), tr("Tidak", "No")],
             ),
             Dialog::Prompt { kind, text, error } => {
                 c.field(FIELD, LIGHT);
