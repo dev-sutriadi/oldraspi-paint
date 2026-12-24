@@ -12,13 +12,7 @@ pub const ZOOMS: [i32; 5] = [1, 2, 4, 6, 8];
 pub const SIZES: [i32; 4] = [1, 2, 4, 8];
 pub const TEXT_SIZES: [i32; 4] = [12, 16, 24, 32];
 
-#[rustfmt::skip]
-pub const PALETTE: [u32; 28] = [
-    0x000000, 0x808080, 0x800000, 0x808000, 0x008000, 0x008080, 0x000080, 0x800080, 0x808040, 0x004040,
-    0x0080ff, 0x004080, 0x5a1030, 0x804000,
-    0xffffff, 0xc0c0c0, 0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xffff80, 0x00ff80,
-    0x80ffff, 0x8080ff, 0xb8143c, 0xff8040,
-];
+pub const PALETTE: [u32; 28] = ruztpi_dialog::COLORS;
 
 const TOOLBOX_W: i32 = 56;
 const COLORS_H: i32 = 40;

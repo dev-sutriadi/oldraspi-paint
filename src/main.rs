@@ -8,7 +8,7 @@ mod scroll;
 mod view;
 mod x;
 
-use ruztpi_dialog::{Answer, FileDialog, FileIcon, MessageBox, Outcome};
+use ruztpi_dialog::{Answer, ColorDialog, ColorOutcome, FileDialog, FileIcon, MessageBox, Outcome};
 use doc::{intersect, span, Bitmap, Fill, History, MAX_SIDE};
 use draw::{button, Canvas, Fonts, Rect, DARK, FACE, LIGHT};
 use menu::{tr, Cmd, Hit, Menu, State};
@@ -106,10 +106,12 @@ enum Dialog {
     /// Unsaved changes before `Next`.
     Unsaved(Next, Box<MessageBox>),
     Message(Box<MessageBox>),
+    /// Changing a square of the palette.
+    Color(usize, Box<ColorDialog>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Ask { New, Size, Color(usize) }
+enum Ask { New, Size }
 
 const SMALL: (i32, i32) = (340, 130);
 const BUTTONS: [Rect; 2] = [
@@ -458,9 +460,14 @@ impl App {
         let (title, text) = match kind {
             Ask::New => (tr("Gambar baru", "New picture"), format!("{}x{}", self.image.w, self.image.h)),
             Ask::Size => (tr("Ukuran kanvas", "Canvas size"), format!("{}x{}", self.image.w, self.image.h)),
-            Ask::Color(i) => (tr("Ubah warna", "Edit colour"), format!("#{:06x}", self.palette[i])),
         };
         self.show_dialog(Dialog::Prompt { kind, text, error: false }, SMALL, title)
+    }
+
+    fn edit_color(&mut self, i: usize) -> Res<()> {
+        let dialog = ColorDialog::new(self.palette[i]);
+        let title = dialog.title();
+        self.show_dialog(Dialog::Color(i, Box::new(dialog)), (ruztpi_dialog::COLOR_WIDTH, ruztpi_dialog::COLOR_HEIGHT), title)
     }
 
     fn file_dialog(&mut self, save: bool, then: Option<Next>) -> Res<()> {
@@ -746,7 +753,7 @@ impl App {
             Some(Spot::Option(i)) => self.option(i),
             Some(Spot::Color(i)) => {
                 if double {
-                    return self.prompt(Ask::Color(i));
+                    return self.edit_color(i);
                 }
                 if right { self.bg = self.palette[i] } else { self.fg = self.palette[i] }
             }
@@ -990,6 +997,31 @@ impl App {
                 None => Ok(()),
             };
         }
+        if let Dialog::Color(i, d) = dialog {
+            let i = *i;
+            let outcome = match event {
+                Event::KeyPress(_) => d.key(symbol),
+                Event::ButtonPress(e) if e.detail == 1 => {
+                    d.press(e.event_x.into(), e.event_y.into());
+                    ColorOutcome::Stay
+                }
+                Event::MotionNotify(e) => {
+                    d.motion(e.event_x.into(), e.event_y.into());
+                    ColorOutcome::Stay
+                }
+                Event::ButtonRelease(e) if e.detail == 1 => d.release(e.event_x.into(), e.event_y.into()),
+                _ => ColorOutcome::Stay,
+            };
+            return match outcome {
+                ColorOutcome::Stay => Ok(()),
+                ColorOutcome::Cancel => self.close_dialog(),
+                ColorOutcome::Accept(color) => {
+                    self.palette[i] = color;
+                    self.fg = color;
+                    self.close_dialog()
+                }
+            };
+        }
         // The input box: the number of the button that was used.
         let count = 2;
         let spot = |x: i16, y: i16| button_rects(count).position(|r| r.contains(x.into(), y.into()));
@@ -1031,7 +1063,7 @@ impl App {
     fn answer(&mut self, button: usize) -> Res<()> {
         let Some((_, dialog)) = &mut self.dialog else { return Ok(()) };
         match dialog {
-            Dialog::Message(_) | Dialog::File(_) => self.close_dialog(),
+            Dialog::Message(_) | Dialog::File(_) | Dialog::Color(..) => self.close_dialog(),
             &mut Dialog::Unsaved(next, _) => {
                 self.close_dialog()?;
                 match button {
@@ -1053,21 +1085,16 @@ impl App {
                 if button != 0 {
                     return self.close_dialog();
                 }
-                match (kind, parse_size(text), parse_color(text)) {
-                    (Ask::New, Some((w, h)), _) => {
+                match (kind, parse_size(text)) {
+                    (Ask::New, Some((w, h))) => {
                         self.close_dialog()?;
                         let bg = self.bg;
                         self.replace(Bitmap::new(w, h, bg), None, false)
                     }
-                    (Ask::Size, Some((w, h)), _) => {
+                    (Ask::Size, Some((w, h))) => {
                         self.close_dialog()?;
                         let bg = self.bg;
                         self.transform(|i| *i = i.resized(w, h, bg))
-                    }
-                    (Ask::Color(i), _, Some(c)) => {
-                        self.palette[i] = c;
-                        self.fg = c;
-                        self.close_dialog()
                     }
                     _ => {
                         *error = true;
@@ -1204,19 +1231,17 @@ impl App {
         let held = self.held;
         let Some((surface, dialog)) = &mut self.dialog else { return };
         let (c, f) = (&mut surface.canvas, &mut self.fonts);
-        let (kind, text, error) = match dialog {
+        let (text, error) = match dialog {
             Dialog::File(d) => return c.px.copy_from_slice(d.render()),
             Dialog::Message(m) | Dialog::Unsaved(_, m) => return c.px.copy_from_slice(m.render()),
-            Dialog::Prompt { kind, text, error } => (kind, text, error),
+            Dialog::Color(_, d) => return c.px.copy_from_slice(d.render()),
+            Dialog::Prompt { text, error, .. } => (text, error),
         };
         c.fill(Rect::new(0, 0, c.w, c.h), FACE);
         c.field(FIELD, LIGHT);
         f.text(c, FIELD.x + 6, FIELD.y + 4, text, DARK);
         c.fill(Rect::new(FIELD.x + 6 + f.width(text), FIELD.y + 4, 1, 14), DARK);
-        let text = match kind {
-            Ask::Color(_) => tr("Warna (#rrggbb):", "Colour (#rrggbb):"),
-            _ => tr("Lebar x tinggi, piksel (maks. 2048):", "Width x height in pixels (max 2048):"),
-        };
+        let text = tr("Lebar x tinggi, piksel (maks. 2048):", "Width x height in pixels (max 2048):");
         if *error {
             f.text(c, FIELD.x, FIELD.y + 26, tr("Isian tidak dikenali", "Not understood"), 0xb8143c);
         }
@@ -1319,13 +1344,6 @@ fn parse_size(text: &str) -> Option<(i32, i32)> {
     Some((side(w)?, side(h)?))
 }
 
-fn parse_color(text: &str) -> Option<u32> {
-    let hex = text.trim().trim_start_matches('#');
-    (hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| u32::from_str_radix(hex, 16).ok())
-        .flatten()
-}
-
 const USAGE: &str = "\
 rpaint [FILE]
 rpaint --screenshot [--delay SECONDS]        capture the screen and open it
@@ -1426,8 +1444,8 @@ mod tests {
         assert_eq!(parse_size("320x200"), Some((320, 200)));
         assert_eq!(parse_size("0x5"), None);
         assert_eq!(parse_size("3000x5"), None);
-        assert_eq!(parse_color("#B8143c"), Some(0xb8143c));
-        assert_eq!(parse_color("12345"), None);
+        assert_eq!(ruztpi_dialog::parse_hex("#B8143c"), Some(0xb8143c));
+        assert_eq!(ruztpi_dialog::parse_hex("12345"), None);
         assert_eq!(constrain((0, 0), (10, 2), true), (10, 0));
         assert_eq!(constrain((0, 0), (8, -7), true), (8, -8));
         assert_eq!(constrain((5, 5), (1, 8), false), (1, 9));
