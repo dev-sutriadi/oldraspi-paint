@@ -8,7 +8,7 @@ mod scroll;
 mod view;
 mod x;
 
-use ruztpi_dialog::{FileDialog, FileIcon, Outcome};
+use ruztpi_dialog::{Answer, FileDialog, FileIcon, MessageBox, Outcome};
 use doc::{intersect, span, Bitmap, Fill, History, MAX_SIDE};
 use draw::{button, Canvas, Fonts, Rect, DARK, FACE, LIGHT};
 use menu::{tr, Cmd, Hit, Menu, State};
@@ -104,18 +104,17 @@ enum Dialog {
     /// A one-line question: title, the typed text, and what it is for.
     Prompt { kind: Ask, text: String, error: bool },
     /// Unsaved changes before `Next`.
-    Unsaved(Next),
-    Message(String),
+    Unsaved(Next, Box<MessageBox>),
+    Message(Box<MessageBox>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ask { New, Size, Color(usize) }
 
 const SMALL: (i32, i32) = (340, 130);
-const BUTTONS: [Rect; 3] = [
+const BUTTONS: [Rect; 2] = [
     Rect { x: 40, y: 92, w: 80, h: 24 },
     Rect { x: 130, y: 92, w: 80, h: 24 },
-    Rect { x: 220, y: 92, w: 80, h: 24 },
 ];
 const FIELD: Rect = Rect { x: 16, y: 46, w: 308, h: 22 };
 
@@ -432,6 +431,15 @@ impl App {
         Ok(())
     }
 
+    /// Opens a message or question box in a window of its own size.
+    fn show_box(&mut self, dialog: Dialog) -> Res<()> {
+        let (size, title) = match &dialog {
+            Dialog::Message(m) | Dialog::Unsaved(_, m) => (m.size(), m.title().to_string()),
+            _ => return Ok(()),
+        };
+        self.show_dialog(dialog, size, &title)
+    }
+
     fn close_dialog(&mut self) -> Res<()> {
         if let Some((surface, _)) = self.dialog.take() {
             self.x.conn.destroy_window(surface.win)?;
@@ -443,7 +451,7 @@ impl App {
 
     fn message(&mut self, text: String) -> Res<()> {
         eprintln!("rpaint: {text}");
-        self.show_dialog(Dialog::Message(text), SMALL, "Ruztpi Paint")
+        self.show_box(Dialog::Message(Box::new(MessageBox::message("Ruztpi Paint", &text))))
     }
 
     fn prompt(&mut self, kind: Ask) -> Res<()> {
@@ -487,8 +495,11 @@ impl App {
     fn guard(&mut self, next: Next) -> Res<()> {
         self.settle()?;
         if self.modified {
-            let title = tr("Simpan perubahan?", "Save changes?");
-            return self.show_dialog(Dialog::Unsaved(next), SMALL, title);
+            let name = match self.path.as_deref().and_then(|p| p.file_name()) {
+                Some(name) => name.to_string_lossy().into_owned(),
+                None => tr("gambar ini", "this picture").to_string(),
+            };
+            return self.show_box(Dialog::Unsaved(next, Box::new(MessageBox::save_changes(&name))));
         }
         self.proceed(next)
     }
@@ -595,12 +606,10 @@ impl App {
                 self.prompt(Ask::Size)?;
             }
             Cmd::About => {
-                let text = format!(
-                    "Ruztpi Paint {}\n{}",
-                    env!("CARGO_PKG_VERSION"),
-                    tr("Untuk Raspberry Pi 1 dan Alpine Linux. Lisensi MIT.", "For Raspberry Pi 1 and Alpine Linux. MIT license.")
-                );
-                self.show_dialog(Dialog::Message(text), SMALL, tr("Tentang rpaint", "About rpaint"))?;
+                let title = concat!("Ruztpi Paint ", env!("CARGO_PKG_VERSION"));
+                let lines = [title, "", tr("Untuk Raspberry Pi 1 dan Alpine Linux.", "For Raspberry Pi 1 and Alpine Linux."), tr("Lisensi MIT.", "MIT license.")];
+                let about = MessageBox::about(tr("Tentang rpaint", "About rpaint"), &lines, &icons::app_icon());
+                self.show_box(Dialog::Message(Box::new(about)))?;
             }
         }
         Ok(())
@@ -964,12 +973,25 @@ impl App {
                 Outcome::Accept(path) => self.chosen(path),
             };
         }
-        // Small dialogs: the number of the button that was used.
-        let count = match dialog {
-            Dialog::Unsaved(_) => 3,
-            Dialog::Message(_) => 1,
-            _ => 2,
-        };
+        if let Dialog::Message(m) | Dialog::Unsaved(_, m) = dialog {
+            let answer = match event {
+                Event::KeyPress(_) => m.key(symbol),
+                Event::ButtonPress(e) if e.detail == 1 => {
+                    m.press(e.event_x.into(), e.event_y.into());
+                    None
+                }
+                Event::ButtonRelease(e) if e.detail == 1 => m.release(e.event_x.into(), e.event_y.into()),
+                _ => None,
+            };
+            return match answer {
+                Some(Answer::Yes | Answer::Ok) => self.answer(0),
+                Some(Answer::No) => self.answer(1),
+                Some(Answer::Cancel) => self.answer(2),
+                None => Ok(()),
+            };
+        }
+        // The input box: the number of the button that was used.
+        let count = 2;
         let spot = |x: i16, y: i16| button_rects(count).position(|r| r.contains(x.into(), y.into()));
         let choice = match event {
             Event::ButtonPress(e) if e.detail == 1 => {
@@ -995,8 +1017,6 @@ impl App {
                     }
                     None
                 }
-                (0x79 | 0x59, Dialog::Unsaved(_)) => Some(0),
-                (0x74 | 0x54 | 0x6e | 0x4e, Dialog::Unsaved(_)) => Some(1),
                 _ => None,
             },
             _ => None,
@@ -1012,7 +1032,7 @@ impl App {
         let Some((_, dialog)) = &mut self.dialog else { return Ok(()) };
         match dialog {
             Dialog::Message(_) | Dialog::File(_) => self.close_dialog(),
-            &mut Dialog::Unsaved(next) => {
+            &mut Dialog::Unsaved(next, _) => {
                 self.close_dialog()?;
                 match button {
                     0 => match self.path.clone().filter(|p| files::target(p).is_some()) {
@@ -1184,32 +1204,24 @@ impl App {
         let held = self.held;
         let Some((surface, dialog)) = &mut self.dialog else { return };
         let (c, f) = (&mut surface.canvas, &mut self.fonts);
-        if let Dialog::File(d) = dialog {
-            return c.px.copy_from_slice(d.render());
-        }
-        c.fill(Rect::new(0, 0, c.w, c.h), FACE);
-        let (text, labels): (String, Vec<&str>) = match dialog {
-            Dialog::Message(text) => (text.clone(), vec!["OK"]),
-            Dialog::Unsaved(_) => (
-                tr("Simpan perubahan pada gambar ini?", "Save the changes to this picture?").into(),
-                vec![tr("Ya", "Yes"), tr("Tidak", "No"), tr("Batal", "Cancel")],
-            ),
-            Dialog::Prompt { kind, text, error } => {
-                c.field(FIELD, LIGHT);
-                f.text(c, FIELD.x + 6, FIELD.y + 4, text, DARK);
-                c.fill(Rect::new(FIELD.x + 6 + f.width(text), FIELD.y + 4, 1, 14), DARK);
-                let label = match kind {
-                    Ask::Color(_) => tr("Warna (#rrggbb):", "Colour (#rrggbb):"),
-                    _ => tr("Lebar x tinggi, piksel (maks. 2048):", "Width x height in pixels (max 2048):"),
-                };
-                if *error {
-                    f.text(c, FIELD.x, FIELD.y + 26, tr("Isian tidak dikenali", "Not understood"), 0xb8143c);
-                }
-                (label.into(), vec!["OK", tr("Batal", "Cancel")])
-            }
-            Dialog::File(_) => return,
+        let (kind, text, error) = match dialog {
+            Dialog::File(d) => return c.px.copy_from_slice(d.render()),
+            Dialog::Message(m) | Dialog::Unsaved(_, m) => return c.px.copy_from_slice(m.render()),
+            Dialog::Prompt { kind, text, error } => (kind, text, error),
         };
-        for (i, line) in f.wrap(&text, c.w - 32).iter().take(4).enumerate() {
+        c.fill(Rect::new(0, 0, c.w, c.h), FACE);
+        c.field(FIELD, LIGHT);
+        f.text(c, FIELD.x + 6, FIELD.y + 4, text, DARK);
+        c.fill(Rect::new(FIELD.x + 6 + f.width(text), FIELD.y + 4, 1, 14), DARK);
+        let text = match kind {
+            Ask::Color(_) => tr("Warna (#rrggbb):", "Colour (#rrggbb):"),
+            _ => tr("Lebar x tinggi, piksel (maks. 2048):", "Width x height in pixels (max 2048):"),
+        };
+        if *error {
+            f.text(c, FIELD.x, FIELD.y + 26, tr("Isian tidak dikenali", "Not understood"), 0xb8143c);
+        }
+        let labels = ["OK", tr("Batal", "Cancel")];
+        for (i, line) in f.wrap(text, c.w - 32).iter().take(4).enumerate() {
             f.text(c, 16, 18 + i as i32 * 16, line, DARK);
         }
         for (i, (rect, label)) in button_rects(labels.len()).zip(labels).enumerate() {
