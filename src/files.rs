@@ -7,13 +7,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn supported(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(),
-        Some("jpg" | "jpeg" | "png" | "bmp" | "gif")
-    )
-}
-
 /// Decodes by content rather than extension. Transparent pixels become white.
 pub fn load(path: &Path) -> Result<Bitmap, String> {
     let text = |e: &dyn std::fmt::Display| e.to_string();

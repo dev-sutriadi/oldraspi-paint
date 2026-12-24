@@ -33,8 +33,12 @@ for name, body in ICONS.items():
     for n in (16, 32, 48):
         png = cairosvg.svg2png(bytestring=svg.encode(), output_width=n, output_height=n)
         open(f'{here}/ruztpi-{name}-{n}.png', 'wb').write(png)
-        if name == 'paint' and n < 48:
+        if n < 48:
             rgba = Image.open(io.BytesIO(png)).convert('RGBA').tobytes()
             argb = bytearray(rgba)
             argb[0::4], argb[2::4] = rgba[2::4], rgba[0::4]
-            open(f'{here}/icon-{n}.argb', 'wb').write(argb)
+            if name == 'paint':
+                open(f'{here}/icon-{n}.argb', 'wb').write(argb)
+            if n == 16:
+                # The Start menu of rdesk reads this from <data dir>/rdesk/icons.
+                open(f'{here}/ruztpi-{name}.argb', 'wb').write(argb)

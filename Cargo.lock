@@ -198,11 +198,13 @@ dependencies = [
 
 [[package]]
 name = "oldraspi-paint"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "image",
  "memmap2",
+ "ruztpi-dialog",
+ "ruztpi-icons",
  "x11rb",
 ]
 
@@ -246,6 +248,21 @@ dependencies = [
  "linux-raw-sys",
  "windows-sys 0.101.0",
 ]
+
+[[package]]
+name = "ruztpi-dialog"
+version = "0.1.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.1.0#9942a91800fd6ed5eff076db6e11bfd721289330"
+dependencies = [
+ "ab_glyph",
+ "memmap2",
+ "ruztpi-icons",
+]
+
+[[package]]
+name = "ruztpi-icons"
+version = "0.1.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.1.0#9942a91800fd6ed5eff076db6e11bfd721289330"
 
 [[package]]
 name = "simd-adler32"
