@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "oldraspi-paint"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ab_glyph",
  "image",
@@ -251,26 +251,33 @@ dependencies = [
 
 [[package]]
 name = "ruztpi-dialog"
-version = "0.4.0"
-source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.4.0#5a2561c383dd9e6cd0a9184fb939d667ea530ffe"
+version = "0.6.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.6.0#a25640fd949d898a32e777235c3e5ed72695c42e"
 dependencies = [
  "ruztpi-icons",
+ "ruztpi-text",
  "ruztpi-ui",
 ]
 
 [[package]]
 name = "ruztpi-icons"
-version = "0.4.0"
-source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.4.0#5a2561c383dd9e6cd0a9184fb939d667ea530ffe"
+version = "0.6.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.6.0#a25640fd949d898a32e777235c3e5ed72695c42e"
+
+[[package]]
+name = "ruztpi-text"
+version = "0.6.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.6.0#a25640fd949d898a32e777235c3e5ed72695c42e"
 
 [[package]]
 name = "ruztpi-ui"
-version = "0.4.0"
-source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.4.0#5a2561c383dd9e6cd0a9184fb939d667ea530ffe"
+version = "0.6.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.6.0#a25640fd949d898a32e777235c3e5ed72695c42e"
 dependencies = [
  "ab_glyph",
  "memmap2",
  "ruztpi-icons",
+ "ruztpi-text",
 ]
 
 [[package]]
