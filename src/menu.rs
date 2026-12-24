@@ -65,7 +65,7 @@ const MENUS: [(&str, &str, &[Item]); 5] = [
         None,
         Some((Cmd::Exit, "Kelua&r", "E&xit", "Ctrl+Q")),
     ]),
-    ("&Edit", "&Edit", &[
+    ("&Sunting", "&Edit", &[
         Some((Cmd::Undo, "&Urungkan", "&Undo", "Ctrl+Z")),
         Some((Cmd::Redo, "U&langi", "&Redo", "Ctrl+Y")),
         None,
