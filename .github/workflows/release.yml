@@ -1,0 +1,112 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two pushes in quick succession must not race to create the same tag.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install the font used by the layout tests
+        run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
+
+      - name: Run tests
+        run: cargo test --locked
+
+  build-armv6:
+    name: Build ARMv6 Alpine binary
+    needs: test
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust target and cross
+        run: |
+          rustup target add arm-unknown-linux-musleabihf
+          cargo install cross --locked
+
+      - name: Build for Raspberry Pi 1 (ARM1176JZF-S, musl)
+        env:
+          RUSTFLAGS: "-C target-cpu=arm1176jzf-s -C target-feature=-crt-static"
+        run: |
+          cross build --locked --release --target arm-unknown-linux-musleabihf
+          mkdir -p dist
+          cp target/arm-unknown-linux-musleabihf/release/rpaint \
+            dist/rpaint-armv6-musl
+          chmod +x dist/rpaint-armv6-musl
+
+      - name: Verify ELF architecture and musl interpreter
+        run: |
+          file dist/rpaint-armv6-musl
+          readelf -h dist/rpaint-armv6-musl | grep -E 'Class:|Machine:|Flags:'
+          readelf -l dist/rpaint-armv6-musl | grep -F 'Requesting program interpreter: /lib/ld-musl-armhf.so.1'
+          readelf -d dist/rpaint-armv6-musl | grep NEEDED || true
+
+      - name: Package binary and SHA-256
+        run: |
+          tar -C dist -czf dist/rpaint-armv6-musl.tar.gz rpaint-armv6-musl
+          cd dist
+          sha256sum rpaint-armv6-musl.tar.gz > rpaint-armv6-musl.tar.gz.sha256
+          ls -lh
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpaint-armv6-musl
+          path: |
+            dist/rpaint-armv6-musl.tar.gz
+            dist/rpaint-armv6-musl.tar.gz.sha256
+          if-no-files-found: error
+
+      # Cargo.toml decides the version. A version that already has a tag publishes nothing,
+      # and a tag is created only after the tests, the ARMv6 build and the ELF checks pass.
+      - name: Create release tag for a new version
+        id: tag
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          VERSION="$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          RELEASE_TAG="v$VERSION"
+          status=0
+          git ls-remote --exit-code origin "refs/tags/$RELEASE_TAG" || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "$RELEASE_TAG is already published; nothing to release."
+            exit 0
+          elif [ "$status" -ne 2 ]; then
+            exit "$status"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$RELEASE_TAG" "$GITHUB_SHA" -m "Ruztpi Paint $RELEASE_TAG"
+          git push origin "refs/tags/$RELEASE_TAG"
+          echo "name=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        if: steps.tag.outputs.name != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ contains(steps.tag.outputs.name, '-') }}
+          generate_release_notes: true
+          files: |
+            dist/rpaint-armv6-musl.tar.gz
+            dist/rpaint-armv6-musl.tar.gz.sha256
+            packaging/rpaint.desktop
+            packaging/rpaint-screenshot.desktop

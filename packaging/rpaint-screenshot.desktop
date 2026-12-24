@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ruztpi Screenshot
+Name[en]=Ruztpi Screenshot
+Comment=Mengambil gambar layar lalu membukanya di Ruztpi Paint
+Comment[en]=Capture the screen and open it in Ruztpi Paint
+Exec=rpaint --screenshot
+Icon=ruztpi-screenshot
+Terminal=false
+Categories=Utility;Graphics;

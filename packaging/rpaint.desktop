@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ruztpi Paint
+Name[en]=Ruztpi Paint
+Comment=Menggambar dan menyunting gambar piksel
+Comment[en]=Draw and edit pixel pictures
+Exec=rpaint %f
+Icon=ruztpi-paint
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+MimeType=image/png;image/bmp;image/jpeg;image/gif;
