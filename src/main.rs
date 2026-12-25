@@ -1,3 +1,4 @@
+mod area;
 mod doc;
 mod draw;
 mod files;
@@ -1401,9 +1402,10 @@ fn parse_size(text: &str) -> Option<(i32, i32)> {
 
 const USAGE: &str = "\
 rpaint [FILE]
-rpaint --screenshot [--window] [--delay SECONDS]
-                                   capture the screen, or the active window, and open it
-rpaint --screenshot [--window] --save [FILE] [--delay SECONDS]
+rpaint --screenshot [--window | --area] [--delay SECONDS]
+                                   capture the screen, the active window, or a rectangle
+                                   dragged with the mouse, and open it
+rpaint --screenshot [--window | --area] --save [FILE] [--delay SECONDS]
                                    capture and save without opening it";
 
 #[derive(Debug, PartialEq, Default)]
@@ -1413,6 +1415,8 @@ struct Args {
     save: bool,
     /// Only the active window, with its frame.
     window: bool,
+    /// Only a rectangle that the user drags.
+    area: bool,
     delay: Option<u64>,
 }
 
@@ -1424,6 +1428,7 @@ fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> Option<Args> {
             Some("--screenshot") => out.shot = true,
             Some("--save") => out.save = true,
             Some("--window") => out.window = true,
+            Some("--area") => out.area = true,
             Some("--delay") => out.delay = Some(args.next()?.to_str()?.parse().ok().filter(|&s| s <= 3600)?),
             Some(s) if s.starts_with('-') => return None,
             _ if out.file.is_none() => out.file = Some(arg.into()),
@@ -1432,9 +1437,9 @@ fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> Option<Args> {
     }
     // A file name only makes sense to open or to save to.
     let valid = if out.shot {
-        out.save || out.file.is_none()
+        (out.save || out.file.is_none()) && !(out.window && out.area)
     } else {
-        !out.save && !out.window && out.delay.is_none()
+        !out.save && !out.window && !out.area && out.delay.is_none()
     };
     valid.then_some(out)
 }
@@ -1452,6 +1457,11 @@ fn start(args: Args) -> Res<()> {
         // Without an active window the whole screen is the best there is.
         if let Some((x, y, w, h)) = window {
             image = image.crop(draw::Rect::new(x, y, w, h));
+        }
+        // The rectangle is chosen on the captured picture, so the screen holds still.
+        if args.area {
+            let Some(chosen) = area::select(&x, &image)? else { return Ok(()) };
+            image = image.crop(chosen);
         }
         if args.save {
             let path = args.file.unwrap_or_else(|| files::screenshot_path(&files::pictures_dir(), &stamp));
@@ -1513,6 +1523,9 @@ mod tests {
         assert!(parse("--screenshot --delay 3").unwrap().shot);
         assert!(parse("--screenshot --window").unwrap().window);
         assert_eq!(parse("--window"), None);
+        assert!(parse("--screenshot --area").unwrap().area);
+        assert_eq!(parse("--area"), None);
+        assert_eq!(parse("--screenshot --area --window"), None);
         assert_eq!(parse("--screenshot --save x.png").unwrap().file, Some("x.png".into()));
         for bad in ["--screenshot x.png", "--save", "--delay 2", "--what", "a b", "--screenshot --delay x"] {
             assert_eq!(parse(bad), None, "{bad}");

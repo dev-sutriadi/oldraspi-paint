@@ -24,6 +24,8 @@ Copy and paste work inside one window of rpaint; the system clipboard is not use
 
 `--window` captures only the active window with its frame, as the window manager names it in `_NET_ACTIVE_WINDOW`; what lies on top of it is captured too. Without an active window the whole screen is captured.
 
+`--area` captures a rectangle: the screen freezes, the pointer becomes a cross, and you drag over the part you want. `Esc` or the right button cancels.
+
 | Command | Result |
 |---|---|
 | `rpaint --screenshot` | Capture and open in Paint |
