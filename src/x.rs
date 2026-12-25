@@ -307,6 +307,14 @@ impl X {
             None => Some(all),
         };
         let Some(r) = changed else { return Ok(()) };
+        self.put(s.win, &s.canvas, r)?;
+        self.conn.flush()?;
+        s.shown = Some(s.canvas.clone());
+        Ok(())
+    }
+
+    /// Sends one part of a canvas, which must lie inside it, to the same place in the window.
+    pub fn put(&self, win: Window, canvas: &Canvas, r: Rect) -> Res<()> {
         let row_bytes = self.format.row_bytes(r.w as usize);
         let max_rows = ((self.max_request - 64) / row_bytes).max(1) as i32;
         let mut data = Vec::with_capacity(row_bytes * max_rows.min(r.h) as usize);
@@ -315,17 +323,15 @@ impl X {
             let rows = max_rows.min(r.y + r.h - y);
             data.clear();
             for j in y..y + rows {
-                let i = (j * s.canvas.w + r.x) as usize;
-                self.format.convert_row(&s.canvas.px[i..i + r.w as usize], &mut data);
+                let i = (j * canvas.w + r.x) as usize;
+                self.format.convert_row(&canvas.px[i..i + r.w as usize], &mut data);
             }
             self.conn.put_image(
-                ImageFormat::Z_PIXMAP, s.win, self.gc, r.w as u16, rows as u16,
+                ImageFormat::Z_PIXMAP, win, self.gc, r.w as u16, rows as u16,
                 r.x as i16, y as i16, 0, self.format.depth, &data,
             )?;
             y += rows;
         }
-        self.conn.flush()?;
-        s.shown = Some(s.canvas.clone());
         Ok(())
     }
 }
