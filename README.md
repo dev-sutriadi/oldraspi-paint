@@ -9,6 +9,7 @@ A small pixel painting and screenshot program in classic Windows style for Alpin
 - Select, eraser, fill, colour picker, zoom, pencil, brush, text, line, rectangle and ellipse
 - Left button paints the foreground colour, right button the background colour; double click a palette colour to type any `#rrggbb`
 - Move, cut, copy and paste a selection; crop to it
+- Change the canvas size by dragging the squares at its right edge, bottom edge or corner
 - Zoom 1x to 8x with a pixel grid
 - Undo and redo; flip, rotate, invert, canvas size up to 2048 x 2048
 - Opens PNG, BMP, JPEG and GIF; saves PNG, BMP and JPEG
