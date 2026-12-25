@@ -87,7 +87,7 @@ fn pictures_in(home: PathBuf) -> PathBuf {
     }
 }
 
-/// Local time as `YYYYmmdd-HHMMSS`, the name of a screenshot.
+/// Local time as `YYYYmmdd-HHMMSS`, which names a screenshot.
 pub fn timestamp() -> String {
     // SAFETY: `time` accepts a null pointer, and `localtime_r` only writes to the struct given.
     let t = unsafe {
@@ -107,14 +107,14 @@ pub fn timestamp() -> String {
     )
 }
 
-/// `<stamp>.png`, or with `-2`, `-3`... for further shots within the same second.
+/// `screenshot-<stamp>.png`, or with `-2`, `-3`... for further shots within the same second.
 pub fn screenshot_path(dir: &Path, stamp: &str) -> PathBuf {
-    let first = dir.join(format!("{stamp}.png"));
+    let first = dir.join(format!("screenshot-{stamp}.png"));
     if !first.exists() {
         return first;
     }
     (2..)
-        .map(|n| dir.join(format!("{stamp}-{n}.png")))
+        .map(|n| dir.join(format!("screenshot-{stamp}-{n}.png")))
         .find(|p| !p.exists())
         .unwrap_or(first)
 }
@@ -136,9 +136,9 @@ mod tests {
         assert_eq!(target(Path::new("x")).unwrap().0, Path::new("x.png"));
         assert!(target(Path::new("x.gif")).is_none());
         let stamp = "20261225-140915";
-        assert_eq!(screenshot_path(&dir, stamp), dir.join("20261225-140915.png"));
-        fs::write(dir.join("20261225-140915.png"), b"").unwrap();
-        assert_eq!(screenshot_path(&dir, stamp), dir.join("20261225-140915-2.png"));
+        assert_eq!(screenshot_path(&dir, stamp), dir.join("screenshot-20261225-140915.png"));
+        fs::write(dir.join("screenshot-20261225-140915.png"), b"").unwrap();
+        assert_eq!(screenshot_path(&dir, stamp), dir.join("screenshot-20261225-140915-2.png"));
         let now = timestamp();
         assert!(now.len() == 15 && now.as_bytes()[8] == b'-', "{now}");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 3, "no temporary files left");

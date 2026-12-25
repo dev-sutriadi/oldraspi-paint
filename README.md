@@ -20,7 +20,7 @@ Copy and paste work inside one window of rpaint; the system clipboard is not use
 
 ## Screenshots
 
-`rpaint --screenshot` waits a moment, captures the whole screen and opens it in Ruztpi Paint. The menu entry **Ruztpi Screenshot** runs exactly this. Nothing is written until you save; the suggested name is the local time of the capture, `YYYYmmdd-HHMMSS.png` (for example `20261225-140915.png`), in `~/Gambar`, or `~/Pictures/` where there is no `~/Gambar`.
+`rpaint --screenshot` waits a moment, captures the whole screen and opens it in Ruztpi Paint. The menu entry **Ruztpi Screenshot** runs exactly this. Nothing is written until you save; the suggested name carries the local time of the capture, `screenshot-YYYYmmdd-HHMMSS.png` (for example `screenshot-20261225-140915.png`), in `~/Gambar`, or `~/Pictures/` where there is no `~/Gambar`.
 
 `--window` captures only the active window with its frame, as the window manager names it in `_NET_ACTIVE_WINDOW`; what lies on top of it is captured too. Without an active window the whole screen is captured.
 
