@@ -67,9 +67,18 @@ pub fn save(image: &Bitmap, path: &Path, format: ImageFormat) -> Result<(), Stri
     result
 }
 
-/// `~/Pictures` if it exists or can be made, else the home folder.
+/// `~/Gambar` if there is one (on Ruztpi OS it leads to the Data partition), else `~/Pictures`
+/// if it exists or can be made, else the home folder.
 pub fn pictures_dir() -> PathBuf {
     let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    pictures_in(home)
+}
+
+fn pictures_in(home: PathBuf) -> PathBuf {
+    let gambar = home.join("Gambar");
+    if gambar.is_dir() {
+        return gambar;
+    }
     let pictures = home.join("Pictures");
     if fs::create_dir_all(&pictures).is_ok() {
         pictures
@@ -107,5 +116,16 @@ mod tests {
         assert_eq!(next_screenshot(&dir), dir.join("screenshot-002.png"));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 3, "no temporary files left");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn gambar_comes_before_pictures() {
+        let home = std::env::temp_dir().join(format!("rpaint-home-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        assert_eq!(pictures_in(home.clone()), home.join("Pictures"));
+        fs::create_dir(home.join("Gambar")).unwrap();
+        assert_eq!(pictures_in(home.clone()), home.join("Gambar"));
+        fs::remove_dir_all(home).unwrap();
     }
 }
