@@ -993,7 +993,7 @@ impl App {
             let outcome = match event {
                 Event::KeyPress(e) => {
                     let ctrl = u16::from(e.state) & u16::from(ModMask::CONTROL | ModMask::M1) != 0;
-                    d.key(symbol, ctrl)
+                    d.key_with(symbol, ctrl, u16::from(e.state) & u16::from(ModMask::SHIFT) != 0)
                 }
                 Event::ButtonPress(e) if e.detail == 1 => {
                     self.repeat_at = Some(Instant::now() + REPEAT_DELAY);
