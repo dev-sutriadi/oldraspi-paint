@@ -19,7 +19,7 @@ Copy and paste work inside one window of rpaint; the system clipboard is not use
 
 ## Screenshots
 
-`rpaint --screenshot` waits a moment, captures the whole screen and opens it in Ruztpi Paint. The menu entry **Ruztpi Screenshot** runs exactly this. Nothing is written until you save; the suggested name is `~/Pictures/screenshot-NNN.png`.
+`rpaint --screenshot` waits a moment, captures the whole screen and opens it in Ruztpi Paint. The menu entry **Ruztpi Screenshot** runs exactly this. Nothing is written until you save; the suggested name is `~/Gambar/screenshot-NNN.png`, or `~/Pictures/` where there is no `~/Gambar`.
 
 | Command | Result |
 |---|---|
