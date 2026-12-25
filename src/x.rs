@@ -262,6 +262,28 @@ impl X {
         Ok((w, h, px))
     }
 
+    /// Position and size of the active window with its frame, clipped to the screen.
+    /// `None` when the window manager names no window, or it is gone.
+    pub fn active_window(&self) -> Option<(i32, i32, i32, i32)> {
+        let atom = |name: &[u8]| Some(self.conn.intern_atom(false, name).ok()?.reply().ok()?.atom);
+        let values = |win: Window, name: &[u8], kind: AtomEnum| -> Option<Vec<u32>> {
+            let reply = self.conn.get_property(false, win, atom(name)?, kind, 0, 4).ok()?.reply().ok()?;
+            let found = reply.value32()?.collect();
+            Some(found)
+        };
+        let win = *values(self.root, b"_NET_ACTIVE_WINDOW", AtomEnum::WINDOW)?.first()?;
+        if win == x11rb::NONE || win == self.root {
+            return None;
+        }
+        let size = self.conn.get_geometry(win).ok()?.reply().ok()?;
+        let at = self.conn.translate_coordinates(win, self.root, 0, 0).ok()?.reply().ok()?;
+        let frame = values(win, b"_NET_FRAME_EXTENTS", AtomEnum::CARDINAL)
+            .filter(|v| v.len() == 4)
+            .map_or([0; 4], |v| [v[0], v[1], v[2], v[3]].map(|n| n.min(256) as i32));
+        let inner = (at.dst_x.into(), at.dst_y.into(), size.width.into(), size.height.into());
+        framed(inner, frame, self.screen)
+    }
+
     /// Sends the part of the drawing that the server does not show yet.
     pub fn present(&self, s: &mut Surface) -> Res<()> {
         let all = Rect::new(0, 0, s.canvas.w, s.canvas.h);
@@ -293,6 +315,18 @@ impl X {
     }
 }
 
+/// The rectangle (x, y, width, height) grown by the frame (left, right, top, bottom)
+/// and cut to the screen; `None` when nothing of it is on the screen.
+fn framed(
+    (x, y, w, h): (i32, i32, i32, i32),
+    [left, right, top, bottom]: [i32; 4],
+    screen: (i32, i32),
+) -> Option<(i32, i32, i32, i32)> {
+    let (x0, y0) = ((x - left).max(0), (y - top).max(0));
+    let (x1, y1) = ((x + w + right).min(screen.0), (y + h + bottom).min(screen.1));
+    (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
+}
+
 /// Smallest size of the main window: every menu fits inside it.
 pub const MIN_W: i32 = 400;
 pub const MIN_H: i32 = 360;
@@ -300,6 +334,14 @@ pub const MIN_H: i32 = 360;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_and_clips_a_window() {
+        let screen = (800, 600);
+        assert_eq!(framed((100, 100, 200, 50), [4, 4, 22, 4], screen), Some((96, 78, 208, 76)));
+        assert_eq!(framed((-50, 580, 100, 100), [0; 4], screen), Some((0, 580, 50, 20)));
+        assert_eq!(framed((900, 0, 10, 10), [0; 4], screen), None);
+    }
 
     #[test]
     fn packs_16_bit_rows_with_padding() {
