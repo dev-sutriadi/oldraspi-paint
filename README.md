@@ -19,15 +19,18 @@ Copy and paste work inside one window of rpaint; the system clipboard is not use
 
 ## Screenshots
 
-`rpaint --screenshot` waits a moment, captures the whole screen and opens it in Ruztpi Paint. The menu entry **Ruztpi Screenshot** runs exactly this. Nothing is written until you save; the suggested name is `~/Gambar/screenshot-NNN.png`, or `~/Pictures/` where there is no `~/Gambar`.
+`rpaint --screenshot` waits a moment, captures the whole screen and opens it in Ruztpi Paint. The menu entry **Ruztpi Screenshot** runs exactly this. Nothing is written until you save; the suggested name is the local time of the capture, `YYYYmmdd-HHMMSS.png` (for example `20261225-140915.png`), in `~/Gambar`, or `~/Pictures/` where there is no `~/Gambar`.
+
+`--window` captures only the active window with its frame, as the window manager names it in `_NET_ACTIVE_WINDOW`; what lies on top of it is captured too. Without an active window the whole screen is captured.
 
 | Command | Result |
 |---|---|
 | `rpaint --screenshot` | Capture and open in Paint |
-| `rpaint --screenshot --delay 5` | The same after 5 seconds |
+| `rpaint --screenshot --window` | Capture the active window and open it |
+| `rpaint --screenshot --delay 5` | The same as the first, after 5 seconds |
 | `rpaint --screenshot --save [FILE]` | Capture and save without a window; prints the path |
 
-Inside rpaint, **File > Take screenshot** hides the window first. Binding the Print Screen key is the job of the desktop (rdesk runs `rpaint --screenshot`).
+Inside rpaint, **File > Take screenshot** hides the window first. Binding the Print Screen key is the job of the desktop (rdesk runs `rpaint --screenshot` for Print Screen; Alt+Print Screen is meant for `--window`).
 
 ## Keyboard
 

@@ -87,12 +87,36 @@ fn pictures_in(home: PathBuf) -> PathBuf {
     }
 }
 
-/// The first `screenshot-NNN.png` that does not exist yet.
-pub fn next_screenshot(dir: &Path) -> PathBuf {
-    (1..)
-        .map(|n| dir.join(format!("screenshot-{n:03}.png")))
+/// Local time as `YYYYmmdd-HHMMSS`, the name of a screenshot.
+pub fn timestamp() -> String {
+    // SAFETY: `time` accepts a null pointer, and `localtime_r` only writes to the struct given.
+    let t = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut t: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut t);
+        t
+    };
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        t.tm_year + 1900,
+        t.tm_mon + 1,
+        t.tm_mday,
+        t.tm_hour,
+        t.tm_min,
+        t.tm_sec
+    )
+}
+
+/// `<stamp>.png`, or with `-2`, `-3`... for further shots within the same second.
+pub fn screenshot_path(dir: &Path, stamp: &str) -> PathBuf {
+    let first = dir.join(format!("{stamp}.png"));
+    if !first.exists() {
+        return first;
+    }
+    (2..)
+        .map(|n| dir.join(format!("{stamp}-{n}.png")))
         .find(|p| !p.exists())
-        .unwrap_or_else(|| dir.join("screenshot.png"))
+        .unwrap_or(first)
 }
 
 #[cfg(test)]
@@ -111,9 +135,12 @@ mod tests {
         }
         assert_eq!(target(Path::new("x")).unwrap().0, Path::new("x.png"));
         assert!(target(Path::new("x.gif")).is_none());
-        assert_eq!(next_screenshot(&dir), dir.join("screenshot-001.png"));
-        fs::write(dir.join("screenshot-001.png"), b"").unwrap();
-        assert_eq!(next_screenshot(&dir), dir.join("screenshot-002.png"));
+        let stamp = "20261225-140915";
+        assert_eq!(screenshot_path(&dir, stamp), dir.join("20261225-140915.png"));
+        fs::write(dir.join("20261225-140915.png"), b"").unwrap();
+        assert_eq!(screenshot_path(&dir, stamp), dir.join("20261225-140915-2.png"));
+        let now = timestamp();
+        assert!(now.len() == 15 && now.as_bytes()[8] == b'-', "{now}");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 3, "no temporary files left");
         fs::remove_dir_all(dir).unwrap();
     }

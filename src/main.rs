@@ -156,8 +156,8 @@ struct App {
     held: Option<usize>,
     /// What to do once the file asked for has been saved.
     pending: Option<Next>,
-    /// The unsaved picture is a screen capture, which suggests its own file name.
-    captured: bool,
+    /// When the unsaved picture was captured from the screen: its suggested file name.
+    captured: Option<String>,
     running: bool,
 }
 
@@ -196,7 +196,7 @@ impl App {
             dialog: None,
             held: None,
             pending: None,
-            captured: false,
+            captured: None,
             running: true,
         };
         app.title()?;
@@ -382,7 +382,7 @@ impl App {
         self.settle()?;
         self.image = image;
         self.history = History::default();
-        self.captured = false;
+        self.captured = None;
         self.path = path;
         self.modified = modified;
         self.scroll = (0, 0);
@@ -480,7 +480,7 @@ impl App {
             .unwrap_or_else(files::pictures_dir);
         let name = match (&self.path, save) {
             (Some(_), true) => self.name(),
-            (None, true) if self.captured => files::next_screenshot(&dir)
+            (None, true) if self.captured.is_some() => files::screenshot_path(&dir, self.captured.as_deref().unwrap_or(""))
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
@@ -533,7 +533,7 @@ impl App {
         match shot {
             Ok((w, h, px)) => {
                 self.replace(Bitmap { w: w as i32, h: h as i32, px }, None, true)?;
-                self.captured = true;
+                self.captured = Some(files::timestamp());
                 Ok(())
             }
             Err(error) => self.message(format!("{}: {error}", tr("Gagal mengambil screenshot", "Screenshot failed"))),
@@ -1346,15 +1346,18 @@ fn parse_size(text: &str) -> Option<(i32, i32)> {
 
 const USAGE: &str = "\
 rpaint [FILE]
-rpaint --screenshot [--delay SECONDS]        capture the screen and open it
-rpaint --screenshot --save [FILE] [--delay SECONDS]
-                                             capture and save without a window";
+rpaint --screenshot [--window] [--delay SECONDS]
+                                   capture the screen, or the active window, and open it
+rpaint --screenshot [--window] --save [FILE] [--delay SECONDS]
+                                   capture and save without opening it";
 
 #[derive(Debug, PartialEq, Default)]
 struct Args {
     file: Option<PathBuf>,
     shot: bool,
     save: bool,
+    /// Only the active window, with its frame.
+    window: bool,
     delay: Option<u64>,
 }
 
@@ -1365,6 +1368,7 @@ fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> Option<Args> {
         match arg.to_str() {
             Some("--screenshot") => out.shot = true,
             Some("--save") => out.save = true,
+            Some("--window") => out.window = true,
             Some("--delay") => out.delay = Some(args.next()?.to_str()?.parse().ok().filter(|&s| s <= 3600)?),
             Some(s) if s.starts_with('-') => return None,
             _ if out.file.is_none() => out.file = Some(arg.into()),
@@ -1372,7 +1376,11 @@ fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> Option<Args> {
         }
     }
     // A file name only makes sense to open or to save to.
-    let valid = if out.shot { out.save || out.file.is_none() } else { !out.save && out.delay.is_none() };
+    let valid = if out.shot {
+        out.save || out.file.is_none()
+    } else {
+        !out.save && !out.window && out.delay.is_none()
+    };
     valid.then_some(out)
 }
 
@@ -1381,17 +1389,24 @@ fn start(args: Args) -> Res<()> {
         let pause = args.delay.map_or(SHOT_PAUSE, |s| Duration::from_secs(s).max(SHOT_PAUSE));
         thread::sleep(pause);
         let x = X::open()?;
+        // Before the capture, which may take a while, so that nothing moves in between.
+        let window = if args.window { x.active_window() } else { None };
         let (w, h, px) = x.capture()?;
-        let image = Bitmap { w: w as i32, h: h as i32, px };
+        let stamp = files::timestamp();
+        let mut image = Bitmap { w: w as i32, h: h as i32, px };
+        // Without an active window the whole screen is the best there is.
+        if let Some((x, y, w, h)) = window {
+            image = image.crop(draw::Rect::new(x, y, w, h));
+        }
         if args.save {
-            let path = args.file.unwrap_or_else(|| files::next_screenshot(&files::pictures_dir()));
+            let path = args.file.unwrap_or_else(|| files::screenshot_path(&files::pictures_dir(), &stamp));
             let (path, format) = files::target(&path).ok_or("use a .png, .bmp or .jpg name")?;
             files::save(&image, &path, format)?;
             println!("{}", path.display());
             return Ok(());
         }
         let mut app = App::new(x, image, None, true)?;
-        app.captured = true;
+        app.captured = Some(stamp);
         return app.main_loop();
     }
     let (image, path, error) = match args.file {
@@ -1433,6 +1448,8 @@ mod tests {
         let parse = |s: &str| parse_args(s.split_whitespace().map(Into::into));
         assert_eq!(parse("a.png").unwrap().file, Some("a.png".into()));
         assert!(parse("--screenshot --delay 3").unwrap().shot);
+        assert!(parse("--screenshot --window").unwrap().window);
+        assert_eq!(parse("--window"), None);
         assert_eq!(parse("--screenshot --save x.png").unwrap().file, Some("x.png".into()));
         for bad in ["--screenshot x.png", "--save", "--delay 2", "--what", "a b", "--screenshot --delay x"] {
             assert_eq!(parse(bad), None, "{bad}");
