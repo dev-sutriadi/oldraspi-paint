@@ -19,7 +19,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use view::{Layout, Spot, PALETTE, SIZES, TEXT_SIZES, ZOOMS};
+use view::{Handle, Layout, Spot, PALETTE, SIZES, TEXT_SIZES, ZOOMS};
 use x::{Res, Surface, X};
 use x11rb::{
     connection::Connection,
@@ -80,6 +80,8 @@ enum Drag {
     Move { offset: (i32, i32) },
     Bar { vertical: bool, part: Part, offset: i32 },
     Button,
+    /// A resize handle: how far the pointer is from the edge it moves, and the size so far.
+    Resize { handle: Handle, grab: (i32, i32), size: (i32, i32) },
 }
 
 /// A part of the picture lifted off, not yet put back.
@@ -149,6 +151,8 @@ struct App {
     clipboard: Option<Bitmap>,
     typing: Option<Typing>,
     pointer: Option<(i32, i32)>,
+    /// The handle whose arrow the window shows.
+    arrow: Option<Handle>,
     drag: Option<Drag>,
     repeat_at: Option<Instant>,
     click: (u32, i32, i32),
@@ -190,6 +194,7 @@ impl App {
             clipboard: None,
             typing: None,
             pointer: None,
+            arrow: None,
             drag: None,
             repeat_at: None,
             click: (0, 0, 0),
@@ -672,6 +677,7 @@ impl App {
             0xffff | 0xff08 => self.run(Cmd::Delete)?,
             0x2b | 0x3d => self.run(Cmd::ZoomIn)?,
             0x2d => self.run(Cmd::ZoomOut)?,
+            0xff1b if matches!(self.drag, Some(Drag::Resize { .. })) => self.drag = None,
             0xff1b => {
                 if self.floating.is_some() || self.selection.is_some() {
                     self.settle()?;
@@ -745,6 +751,15 @@ impl App {
                 self.drag = Some(Drag::Bar { vertical, part, offset: bar.grab(x, y) });
                 self.scroll_to(vertical, bar.stepped(part, 32));
                 self.repeat_at = Some(Instant::now() + REPEAT_DELAY);
+                return Ok(());
+            }
+        }
+        if !right {
+            if let Some(handle) = self.layout().handle_at(x, y, self.scroll) {
+                self.settle()?;
+                let o = self.layout().origin(self.scroll);
+                let grab = (x - o.0 - self.image.w * self.scale(), y - o.1 - self.image.h * self.scale());
+                self.drag = Some(Drag::Resize { handle, grab, size: (self.image.w, self.image.h) });
                 return Ok(());
             }
         }
@@ -915,7 +930,24 @@ impl App {
                     self.scroll_to(vertical, bar.dragged(x, y, offset));
                 }
             }
+            Some(Drag::Resize { handle, grab, .. }) => {
+                let o = self.layout().origin(self.scroll);
+                let size = resized_to((self.image.w, self.image.h), handle, (x - o.0 - grab.0, y - o.1 - grab.1), self.scale());
+                self.drag = Some(Drag::Resize { handle, grab, size });
+            }
             _ => {}
+        }
+        // The arrow stays during a drag, wherever the pointer goes.
+        let arrow = match self.drag {
+            Some(Drag::Resize { handle, .. }) => Some(handle),
+            None if self.menu.open.is_none() => self.layout().handle_at(x, y, self.scroll),
+            _ => None,
+        };
+        if arrow != self.arrow {
+            self.arrow = arrow;
+            let which = arrow.and_then(|a| Handle::ALL.iter().position(|&h| h == a));
+            // Only decoration: a failure here is not worth ending the program for.
+            let _ = self.x.set_resize_cursor(self.main.win, which);
         }
     }
 
@@ -923,6 +955,12 @@ impl App {
         self.repeat_at = None;
         match self.drag.take() {
             Some(Drag::Stroke { .. } | Drag::Shape { .. }) => self.commit()?,
+            Some(Drag::Resize { size: (w, h), .. }) => {
+                if (w, h) != (self.image.w, self.image.h) {
+                    let bg = self.bg;
+                    self.transform(|i| *i = i.resized(w, h, bg))?;
+                }
+            }
             Some(Drag::Button) | None => {
                 let state = self.state();
                 if let Hit::Run(cmd) = self.menu.release(&mut self.fonts, &state, self.main.canvas.w, x, y) {
@@ -1199,6 +1237,15 @@ impl App {
         if let Some(r) = self.selection {
             view::marquee(c, &layout, origin, r, scale);
         }
+        view::draw_handles(c, &layout, self.scroll);
+        // The outline of the canvas being dragged out.
+        let resizing = match self.drag {
+            Some(Drag::Resize { size, .. }) => Some(size),
+            _ => None,
+        };
+        if let Some((w, h)) = resizing {
+            view::marquee(c, &layout, origin, Rect::new(0, 0, w, h), scale);
+        }
         for bar in bars.iter().flatten() {
             let pressed = match self.drag {
                 Some(Drag::Bar { vertical, part, .. }) if vertical == bar.vertical => Some(part),
@@ -1219,7 +1266,8 @@ impl App {
         view::draw_palette(c, &layout, &self.palette, self.fg, self.bg);
         let position = self.pointer.map_or_else(String::new, |p| format!("{}, {}", p.0, p.1));
         let selection = self.selection.map_or_else(String::new, |r| format!("{} x {}", r.w, r.h));
-        let size = format!("{} x {}", self.image.w, self.image.h);
+        let (w, h) = resizing.unwrap_or((self.image.w, self.image.h));
+        let size = format!("{w} x {h}");
         let zoom = format!("{}00%", scale);
         view::draw_status(c, &mut self.fonts, self.tool.hint(), [&position, &selection, &size, &zoom]);
         self.menu.draw_bar(c, &mut self.fonts);
@@ -1322,6 +1370,13 @@ fn character(symbol: u32) -> Option<char> {
         0x0100_0100..=0x0110_ffff => char::from_u32(symbol - 0x0100_0000),
         _ => None,
     }
+}
+
+/// The size after dragging a handle to `to`, measured in screen pixels from the picture corner.
+fn resized_to(now: (i32, i32), handle: Handle, to: (i32, i32), scale: i32) -> (i32, i32) {
+    let side = |d: i32| (d + scale / 2).div_euclid(scale).clamp(1, MAX_SIDE as i32);
+    let (across, down) = handle.moves();
+    (if across { side(to.0) } else { now.0 }, if down { side(to.1) } else { now.1 })
 }
 
 /// Snaps the end of a shape: squares and circles, or lines at multiples of 45 degrees.
@@ -1442,6 +1497,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handles_change_only_their_sides() {
+        assert_eq!(resized_to((10, 20), Handle::Right, (41, 999), 4), (10, 20));
+        assert_eq!(resized_to((10, 20), Handle::Right, (60, 999), 4), (15, 20));
+        assert_eq!(resized_to((10, 20), Handle::Bottom, (999, 7), 1), (10, 7));
+        assert_eq!(resized_to((10, 20), Handle::Corner, (-50, 99999), 2), (1, MAX_SIDE as i32));
+    }
 
     #[test]
     fn reads_the_command_line() {

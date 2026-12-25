@@ -18,14 +18,32 @@ const TOOLBOX_W: i32 = 56;
 const COLORS_H: i32 = 40;
 const STATUS_H: i32 = 20;
 const SWATCH: i32 = 16;
-/// Space around the picture inside the workspace.
-pub const MARGIN: i32 = 3;
+/// Space around the picture inside the workspace, wide enough for the resize handles.
+pub const MARGIN: i32 = 7;
+const HANDLE: i32 = 5;
 const WORKSPACE: u32 = 0x808080;
 const OPTION_H: i32 = 16;
 
 /// Window size that shows the whole picture at actual size.
 pub fn window_for(image: &Bitmap) -> (i32, i32) {
     (image.w + TOOLBOX_W + 2 * MARGIN + 4, image.h + MENU_H + COLORS_H + STATUS_H + 2 * MARGIN + 4)
+}
+
+/// The squares beside the picture that change the canvas size when dragged.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Handle {
+    Right,
+    Bottom,
+    Corner,
+}
+
+impl Handle {
+    pub const ALL: [Handle; 3] = [Handle::Right, Handle::Bottom, Handle::Corner];
+
+    /// Whether dragging it changes the width, and the height.
+    pub fn moves(self) -> (bool, bool) {
+        (self != Handle::Bottom, self != Handle::Right)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -71,6 +89,34 @@ impl Layout {
     /// Window position of picture pixel (0, 0).
     pub fn origin(&self, scroll: (i32, i32)) -> (i32, i32) {
         (self.view.x + MARGIN - scroll.0, self.view.y + MARGIN - scroll.1)
+    }
+
+    /// The square of a handle, just outside the picture.
+    fn handle_rect(&self, handle: Handle, scroll: (i32, i32)) -> Rect {
+        let (x, y) = self.origin(scroll);
+        let (w, h) = (self.content.0 - 2 * MARGIN, self.content.1 - 2 * MARGIN);
+        let (hx, hy) = match handle {
+            Handle::Right => (x + w, y + (h - HANDLE) / 2),
+            Handle::Bottom => (x + (w - HANDLE) / 2, y + h),
+            Handle::Corner => (x + w, y + h),
+        };
+        Rect::new(hx, hy, HANDLE, HANDLE)
+    }
+
+    /// The handle under the pointer. It is a little easier to hit than it looks,
+    /// without taking any pixel of the picture away from the tools.
+    pub fn handle_at(&self, x: i32, y: i32, scroll: (i32, i32)) -> Option<Handle> {
+        if !self.view.contains(x, y) {
+            return None;
+        }
+        Handle::ALL.into_iter().find(|&handle| {
+            let r = self.handle_rect(handle, scroll);
+            let (across, down) = handle.moves();
+            // Extra room along the edge for the side handles, and outward for all.
+            let (ex, ey) = (if across { 0 } else { 3 }, if down { 0 } else { 3 });
+            Rect::new(r.x - ex, r.y - ey, r.w + 2 * ex + 2 * i32::from(across), r.h + 2 * ey + 2 * i32::from(down))
+                .contains(x, y)
+        })
     }
 
     pub fn scroll_bar(&self, vertical: bool, scroll: (i32, i32)) -> Option<ScrollBar> {
@@ -148,6 +194,14 @@ pub fn draw_picture(c: &mut Canvas, l: &Layout, image: &Bitmap, scale: i32, scro
             c.fill(Rect::new(shown.x, y, shown.w, 1), WORKSPACE);
             y += scale;
         }
+    }
+}
+
+pub fn draw_handles(c: &mut Canvas, l: &Layout, scroll: (i32, i32)) {
+    for handle in Handle::ALL {
+        let r = intersect(l.handle_rect(handle, scroll), l.view);
+        c.fill(r, LIGHT);
+        c.fill(intersect(Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2), l.view), HILITE);
     }
 }
 
@@ -279,6 +333,19 @@ mod tests {
         assert!(toolbox_end <= crate::x::MIN_H - STATUS_H - COLORS_H, "{toolbox_end}");
         assert!(l.color_rect(27).x + SWATCH <= crate::x::MIN_W);
         assert!(l.scroll_bar(false, (0, 0)).is_some() && l.scroll_bar(true, (0, 0)).is_some());
+    }
+
+    #[test]
+    fn handles_sit_outside_the_picture() {
+        let image = Bitmap::new(50, 40, 0);
+        let l = Layout::new(500, 400, &image, 2);
+        let (x, y) = l.origin((0, 0));
+        assert_eq!(l.handle_at(x + 100, y + 40, (0, 0)), Some(Handle::Right));
+        assert_eq!(l.handle_at(x + 50, y + 80, (0, 0)), Some(Handle::Bottom));
+        assert_eq!(l.handle_at(x + 102, y + 82, (0, 0)), Some(Handle::Corner));
+        for inside in [(99, 40), (50, 79), (99, 79)] {
+            assert_eq!(l.handle_at(x + inside.0, y + inside.1, (0, 0)), None);
+        }
     }
 
     #[test]

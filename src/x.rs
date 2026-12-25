@@ -135,6 +135,8 @@ pub struct X {
     format: OutputFormat,
     max_request: usize,
     busy: Cursor,
+    /// Arrows for the right, bottom and corner resize handles.
+    resize: [Cursor; 3],
     first_key: u8,
     /// Plain and shifted symbol of every key.
     keys: Vec<[u32; 2]>,
@@ -155,10 +157,16 @@ impl X {
         let (font, busy) = (conn.generate_id()?, conn.generate_id()?);
         conn.open_font(font, b"cursor")?;
         conn.create_glyph_cursor(busy, font, font, 150, 151, 0, 0, 0, 0xffff, 0xffff, 0xffff)?;
+        // Horizontal and vertical double arrows and the bottom right corner.
+        let mut resize = [0; 3];
+        for (cursor, glyph) in resize.iter_mut().zip([108, 116, 14]) {
+            *cursor = conn.generate_id()?;
+            conn.create_glyph_cursor(*cursor, font, font, glyph, glyph + 1, 0, 0, 0, 0xffff, 0xffff, 0xffff)?;
+        }
         conn.close_font(font)?;
         let max_request = conn.maximum_request_bytes().min(1 << 18);
         let mut x = X {
-            conn, root, screen: size, a, gc, format, max_request, busy, first_key: 0, keys: Vec::new(),
+            conn, root, screen: size, a, gc, format, max_request, busy, resize, first_key: 0, keys: Vec::new(),
         };
         x.load_keys()?;
         Ok(x)
@@ -241,6 +249,13 @@ impl X {
         let text = title.as_bytes();
         c.change_property8(PropMode::REPLACE, win, self.a._NET_WM_NAME, self.a.UTF8_STRING, text)?;
         c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, text)?;
+        Ok(())
+    }
+
+    /// The arrow of resize handle `which`, or the ordinary pointer.
+    pub fn set_resize_cursor(&self, win: Window, which: Option<usize>) -> Res<()> {
+        let cursor = which.map_or(x11rb::NONE, |i| self.resize[i]);
+        self.conn.change_window_attributes(win, &ChangeWindowAttributesAux::new().cursor(cursor))?;
         Ok(())
     }
 
