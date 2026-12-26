@@ -7,7 +7,20 @@ use crate::menu::{tr, MENU_H};
 use crate::scroll::{ScrollBar, BAR};
 use crate::Tool;
 
-pub const ZOOMS: [i32; 5] = [1, 2, 4, 6, 8];
+/// Zoom steps in percent. Positions and sizes go through `shown` and `pixel`.
+pub const ZOOMS: [i32; 7] = [25, 50, 100, 200, 400, 600, 800];
+/// The step that shows the picture at its own size.
+pub const ACTUAL: usize = 2;
+
+/// Screen pixels that `n` picture pixels take at `zoom` percent.
+pub fn shown(n: i32, zoom: i32) -> i32 {
+    (n * zoom).div_euclid(100)
+}
+
+/// The picture pixel that lies `d` screen pixels from the picture corner.
+pub fn pixel(d: i32, zoom: i32) -> i32 {
+    (d * 100).div_euclid(zoom)
+}
 /// Line widths; the eraser is twice as wide.
 pub const SIZES: [i32; 4] = [1, 2, 4, 8];
 pub const TEXT_SIZES: [i32; 4] = [12, 16, 24, 32];
@@ -66,14 +79,14 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn new(w: i32, h: i32, image: &Bitmap, scale: i32) -> Layout {
+    pub fn new(w: i32, h: i32, image: &Bitmap, zoom: i32) -> Layout {
         let area = Rect::new(
             TOOLBOX_W + 2,
             MENU_H + 2,
             (w - TOOLBOX_W - 4).max(1),
             (h - MENU_H - COLORS_H - STATUS_H - 4).max(1),
         );
-        let content = (image.w * scale + 2 * MARGIN, image.h * scale + 2 * MARGIN);
+        let content = (shown(image.w, zoom) + 2 * MARGIN, shown(image.h, zoom) + 2 * MARGIN);
         // One scroll bar takes room that can make the other necessary.
         let across = content.0 > area.w || (content.1 > area.h && content.0 > area.w - BAR);
         let down = content.1 > area.h || (across && content.1 > area.h - BAR);
@@ -174,15 +187,16 @@ impl Layout {
 }
 
 /// The workspace with the visible part of the picture.
-pub fn draw_picture(c: &mut Canvas, l: &Layout, image: &Bitmap, scale: i32, scroll: (i32, i32), grid: bool) {
+pub fn draw_picture(c: &mut Canvas, l: &Layout, image: &Bitmap, zoom: i32, scroll: (i32, i32), grid: bool) {
     let v = l.view;
     let area = Rect::new(TOOLBOX_W, MENU_H, c.w - TOOLBOX_W, (c.h - MENU_H - COLORS_H - STATUS_H).max(4));
     c.field(area, WORKSPACE);
     c.fill(v, WORKSPACE);
     let origin = l.origin(scroll);
-    draw_part(c, l, origin, image, (0, 0), scale);
-    if grid && scale >= 4 {
-        let shown = intersect(Rect::new(origin.0, origin.1, image.w * scale, image.h * scale), v);
+    draw_part(c, l, origin, image, (0, 0), zoom);
+    if grid && zoom >= 400 {
+        let scale = zoom / 100;
+        let shown = intersect(Rect::new(origin.0, origin.1, shown(image.w, zoom), shown(image.h, zoom)), v);
         let first = |from: i32, origin: i32| from + (scale - (from - origin).rem_euclid(scale)) % scale;
         let mut x = first(shown.x, origin.0);
         while x < shown.x + shown.w {
@@ -206,23 +220,26 @@ pub fn draw_handles(c: &mut Canvas, l: &Layout, scroll: (i32, i32)) {
 }
 
 /// Scaled pixels of `part`, whose corner is at picture position `at`, clipped to the view.
-pub fn draw_part(c: &mut Canvas, l: &Layout, origin: (i32, i32), part: &Bitmap, at: (i32, i32), scale: i32) {
-    let (left, top) = (origin.0 + at.0 * scale, origin.1 + at.1 * scale);
-    let r = intersect(intersect(Rect::new(left, top, part.w * scale, part.h * scale), l.view), Rect::new(0, 0, c.w, c.h));
+pub fn draw_part(c: &mut Canvas, l: &Layout, origin: (i32, i32), part: &Bitmap, at: (i32, i32), zoom: i32) {
+    let (left, top) = (origin.0 + shown(at.0, zoom), origin.1 + shown(at.1, zoom));
+    let size = (shown(at.0 + part.w, zoom) - shown(at.0, zoom), shown(at.1 + part.h, zoom) - shown(at.1, zoom));
+    let r = intersect(intersect(Rect::new(left, top, size.0, size.1), l.view), Rect::new(0, 0, c.w, c.h));
+    // Sampled from the picture corner, so that floating pixels line up with those below.
+    let source = |d: i32, at: i32, len: i32| (pixel(d, zoom) - at).clamp(0, len - 1);
     for y in r.y..r.y + r.h {
-        let row = (((y - top) / scale) * part.w) as usize;
+        let row = (source(y - origin.1, at.1, part.h) * part.w) as usize;
         let out = (y * c.w) as usize;
         for x in r.x..r.x + r.w {
-            c.px[out + x as usize] = part.px[row + ((x - left) / scale) as usize];
+            c.px[out + x as usize] = part.px[row + source(x - origin.0, at.0, part.w) as usize];
         }
     }
 }
 
 /// Dashed frame of the selection.
-pub fn marquee(c: &mut Canvas, l: &Layout, origin: (i32, i32), r: Rect, scale: i32) {
+pub fn marquee(c: &mut Canvas, l: &Layout, origin: (i32, i32), r: Rect, zoom: i32) {
     let v = l.view;
-    let (x0, y0) = (origin.0 + r.x * scale, origin.1 + r.y * scale);
-    let (x1, y1) = (x0 + r.w * scale - 1, y0 + r.h * scale - 1);
+    let (x0, y0) = (origin.0 + shown(r.x, zoom), origin.1 + shown(r.y, zoom));
+    let (x1, y1) = (origin.0 + shown(r.x + r.w, zoom) - 1, origin.1 + shown(r.y + r.h, zoom) - 1);
     let mut dot = |x: i32, y: i32| {
         if v.contains(x, y) {
             c.set(x, y, if (x + y).rem_euclid(8) < 4 { HILITE } else { LIGHT });
@@ -265,7 +282,7 @@ pub fn draw_toolbox(c: &mut Canvas, f: &mut Fonts, l: &Layout, tool: Tool, chose
             .chain(SIZES.iter().map(|&s| (String::new(), s)))
             .collect(),
         Tool::Text => TEXT_SIZES.iter().map(|s| (format!("{s} px"), 0)).collect(),
-        Tool::Zoom => ZOOMS.iter().map(|z| (format!("{z}x"), 0)).collect(),
+        Tool::Zoom => ZOOMS.iter().map(|z| (format!("{z}%"), 0)).collect(),
         _ => return,
     };
     c.field(Layout::options_rect(), FACE);
@@ -328,7 +345,7 @@ mod tests {
 
     #[test]
     fn everything_fits_the_smallest_window() {
-        let l = Layout::new(crate::x::MIN_W, crate::x::MIN_H, &Bitmap::new(640, 400, 0), 1);
+        let l = Layout::new(crate::x::MIN_W, crate::x::MIN_H, &Bitmap::new(640, 400, 0), 100);
         let toolbox_end = Layout::options_rect().y + Layout::options_rect().h;
         assert!(toolbox_end <= crate::x::MIN_H - STATUS_H - COLORS_H, "{toolbox_end}");
         assert!(l.color_rect(27).x + SWATCH <= crate::x::MIN_W);
@@ -338,7 +355,7 @@ mod tests {
     #[test]
     fn handles_sit_outside_the_picture() {
         let image = Bitmap::new(50, 40, 0);
-        let l = Layout::new(500, 400, &image, 2);
+        let l = Layout::new(500, 400, &image, 200);
         let (x, y) = l.origin((0, 0));
         assert_eq!(l.handle_at(x + 100, y + 40, (0, 0)), Some(Handle::Right));
         assert_eq!(l.handle_at(x + 50, y + 80, (0, 0)), Some(Handle::Bottom));
@@ -351,10 +368,24 @@ mod tests {
     #[test]
     fn large_zoom_and_offsets_stay_inside_the_canvas() {
         let image = Bitmap::new(50, 40, 7);
-        let l = Layout::new(500, 400, &image, 8);
+        let l = Layout::new(500, 400, &image, 800);
         let mut c = Canvas::new(500, 400);
-        draw_picture(&mut c, &l, &image, 8, (100, 90), true);
-        marquee(&mut c, &l, l.origin((100, 90)), Rect::new(-10, -10, 200, 200), 8);
-        draw_part(&mut c, &l, l.origin((0, 0)), &image, (-1000, 1000), 8);
+        draw_picture(&mut c, &l, &image, 800, (100, 90), true);
+        marquee(&mut c, &l, l.origin((100, 90)), Rect::new(-10, -10, 200, 200), 800);
+        draw_part(&mut c, &l, l.origin((0, 0)), &image, (-1000, 1000), 800);
+    }
+
+    #[test]
+    fn a_small_zoom_shows_the_whole_of_a_large_picture() {
+        let mut image = Bitmap::new(1600, 1200, 7);
+        image.set(1596, 1196, 9);
+        let l = Layout::new(500, 400, &image, 25);
+        assert_eq!(l.content, (400 + 2 * MARGIN, 300 + 2 * MARGIN));
+        let mut c = Canvas::new(500, 400);
+        let origin = l.origin((0, 0));
+        draw_picture(&mut c, &l, &image, 25, (0, 0), true);
+        let at = |x: i32, y: i32| c.px[((origin.1 + y) * c.w + origin.0 + x) as usize];
+        assert_eq!((at(0, 0), at(399, 299)), (7, 9));
+        assert_eq!((pixel(399, 25), pixel(-1, 25), pixel(9, 200), shown(3, 50)), (1596, -4, 4, 1));
     }
 }
