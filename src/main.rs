@@ -20,7 +20,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use view::{Handle, Layout, Spot, PALETTE, SIZES, TEXT_SIZES, ZOOMS};
+use view::{Handle, Layout, Spot, PALETTE, SIZES, TEXT_SIZES, ACTUAL, ZOOMS};
 use x::{Res, Surface, X};
 use x11rb::{
     connection::Connection,
@@ -187,7 +187,7 @@ impl App {
             sizes: [2, 2, 0],
             fill: Fill::Outline,
             text_size: 1,
-            zoom: 0,
+            zoom: ACTUAL,
             grid: false,
             scroll: (0, 0),
             selection: None,
@@ -254,7 +254,7 @@ impl App {
     /// Picture pixel under a window position, possibly outside the picture.
     fn pixel_at(&self, x: i32, y: i32) -> (i32, i32) {
         let o = self.layout().origin(self.scroll);
-        ((x - o.0).div_euclid(self.scale()), (y - o.1).div_euclid(self.scale()))
+        (view::pixel(x - o.0, self.scale()), view::pixel(y - o.1, self.scale()))
     }
 
     /// Changes the zoom and keeps the picture point under `at` (window position) still.
@@ -392,7 +392,7 @@ impl App {
         self.path = path;
         self.modified = modified;
         self.scroll = (0, 0);
-        self.zoom = 0;
+        self.zoom = ACTUAL;
         self.title()
     }
 
@@ -593,7 +593,7 @@ impl App {
             }
             Cmd::ZoomIn => self.set_zoom(self.zoom + 1, None),
             Cmd::ZoomOut => self.set_zoom(self.zoom.saturating_sub(1), None),
-            Cmd::Actual => self.set_zoom(0, None),
+            Cmd::Actual => self.set_zoom(ACTUAL, None),
             Cmd::Grid => self.grid = !self.grid,
             Cmd::FlipH => self.transform(|i| i.flip(true))?,
             Cmd::FlipV => self.transform(|i| i.flip(false))?,
@@ -759,7 +759,8 @@ impl App {
             if let Some(handle) = self.layout().handle_at(x, y, self.scroll) {
                 self.settle()?;
                 let o = self.layout().origin(self.scroll);
-                let grab = (x - o.0 - self.image.w * self.scale(), y - o.1 - self.image.h * self.scale());
+                let z = self.scale();
+                let grab = (x - o.0 - view::shown(self.image.w, z), y - o.1 - view::shown(self.image.h, z));
                 self.drag = Some(Drag::Resize { handle, grab, size: (self.image.w, self.image.h) });
                 return Ok(());
             }
@@ -1269,7 +1270,7 @@ impl App {
         let selection = self.selection.map_or_else(String::new, |r| format!("{} x {}", r.w, r.h));
         let (w, h) = resizing.unwrap_or((self.image.w, self.image.h));
         let size = format!("{w} x {h}");
-        let zoom = format!("{}00%", scale);
+        let zoom = format!("{scale}%");
         view::draw_status(c, &mut self.fonts, self.tool.hint(), [&position, &selection, &size, &zoom]);
         self.menu.draw_bar(c, &mut self.fonts);
         let state = self.state();
@@ -1375,7 +1376,7 @@ fn character(symbol: u32) -> Option<char> {
 
 /// The size after dragging a handle to `to`, measured in screen pixels from the picture corner.
 fn resized_to(now: (i32, i32), handle: Handle, to: (i32, i32), scale: i32) -> (i32, i32) {
-    let side = |d: i32| (d + scale / 2).div_euclid(scale).clamp(1, MAX_SIDE as i32);
+    let side = |d: i32| view::pixel(d + scale / 200, scale).clamp(1, MAX_SIDE as i32);
     let (across, down) = handle.moves();
     (if across { side(to.0) } else { now.0 }, if down { side(to.1) } else { now.1 })
 }
@@ -1510,10 +1511,11 @@ mod tests {
 
     #[test]
     fn handles_change_only_their_sides() {
-        assert_eq!(resized_to((10, 20), Handle::Right, (41, 999), 4), (10, 20));
-        assert_eq!(resized_to((10, 20), Handle::Right, (60, 999), 4), (15, 20));
-        assert_eq!(resized_to((10, 20), Handle::Bottom, (999, 7), 1), (10, 7));
-        assert_eq!(resized_to((10, 20), Handle::Corner, (-50, 99999), 2), (1, MAX_SIDE as i32));
+        assert_eq!(resized_to((10, 20), Handle::Right, (41, 999), 400), (10, 20));
+        assert_eq!(resized_to((10, 20), Handle::Right, (60, 999), 400), (15, 20));
+        assert_eq!(resized_to((10, 20), Handle::Bottom, (999, 7), 100), (10, 7));
+        assert_eq!(resized_to((10, 20), Handle::Corner, (-50, 99999), 200), (1, MAX_SIDE as i32));
+        assert_eq!(resized_to((10, 20), Handle::Right, (60, 999), 25), (240, 20));
     }
 
     #[test]
