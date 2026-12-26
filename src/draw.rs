@@ -2,6 +2,7 @@
 
 use crate::doc::Bitmap;
 use ab_glyph::{Font, FontRef, Glyph, PxScale, ScaleFont};
+use ruztpi_bidi::{is_mark, layout, Base};
 use std::collections::HashMap;
 
 pub const FACE: u32 = 0xced7c5;
@@ -277,7 +278,21 @@ impl Fonts {
     pub fn stamp_width(&self, s: &str, size: i32) -> i32 {
         let Some((face, _)) = &self.face else { return 0 };
         let font = face.as_scaled(px_scale(face, size));
-        s.chars().map(|c| font.h_advance(face.glyph_id(c))).sum::<f32>().ceil() as i32
+        layout(s, Base::Auto)
+            .iter()
+            .filter(|c| !is_mark(c.ch))
+            .map(|c| font.h_advance(face.glyph_id(c.ch)))
+            .sum::<f32>()
+            .ceil() as i32
+    }
+
+    /// Where text placed at `x` begins: a line in a right-to-left script ends there instead.
+    pub fn stamp_left(&self, s: &str, size: i32, x: i32) -> i32 {
+        if right_to_left(s) {
+            x - self.stamp_width(s, size)
+        } else {
+            x
+        }
     }
 
     /// Writes text into the picture without smoothing, so that pixels stay pure colours.
@@ -287,18 +302,26 @@ impl Fonts {
         let font = face.as_scaled(scale);
         let base = font.ascent().round();
         let mut pen = 0.0;
-        for ch in s.chars() {
-            let id = face.glyph_id(ch);
+        let mut previous = 0.0;
+        // Arabic is joined and put in reading order first.
+        for cell in layout(s, Base::Auto) {
+            let id = face.glyph_id(cell.ch);
+            let advance = if is_mark(cell.ch) { 0.0 } else { font.h_advance(id) };
             if let Some(o) = face.outline_glyph(id.with_scale(scale)) {
                 let b = o.px_bounds();
-                let (left, top) = (x + (pen + b.min.x) as i32, y + (base + b.min.y) as i32);
+                // A vowel sign is centred over the letter before it.
+                let at = if is_mark(cell.ch) { pen - previous / 2.0 - (b.min.x + b.max.x) / 2.0 } else { pen };
+                let (left, top) = (x + (at + b.min.x) as i32, y + (base + b.min.y) as i32);
                 o.draw(|i, j, v| {
                     if v >= 0.45 {
                         image.set(left + i as i32, top + j as i32, color);
                     }
                 });
             }
-            pen += font.h_advance(id);
+            pen += advance;
+            if advance > 0.0 {
+                previous = advance;
+            }
         }
     }
 
@@ -325,6 +348,13 @@ impl Fonts {
         }
         lines
     }
+}
+
+/// Whether the first letter of the line is from a right-to-left script.
+fn right_to_left(s: &str) -> bool {
+    s.chars()
+        .find(|c| c.is_alphabetic())
+        .is_some_and(|c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}'))
 }
 
 #[cfg(test)]

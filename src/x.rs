@@ -140,6 +140,7 @@ pub struct X {
     first_key: u8,
     /// Plain and shifted symbol of every key.
     keys: Vec<[u32; 2]>,
+    second: Vec<[u32; 2]>,
 }
 
 impl X {
@@ -166,8 +167,10 @@ impl X {
         conn.close_font(font)?;
         let max_request = conn.maximum_request_bytes().min(1 << 18);
         let mut x = X {
-            conn, root, screen: size, a, gc, format, max_request, busy, resize, first_key: 0, keys: Vec::new(),
+            conn, root, screen: size, a, gc, format, max_request, busy, resize, first_key: 0, keys: Vec::new(), second: Vec::new(),
         };
+        // Without this the server leaves the number of the keyboard layout out of key events.
+        let _ = x11rb::protocol::xkb::ConnectionExt::xkb_use_extension(&x.conn, 1, 0)?.reply();
         x.load_keys()?;
         Ok(x)
     }
@@ -181,7 +184,27 @@ impl X {
             .chunks(usize::from(map.keysyms_per_keycode).max(1))
             .map(|c| [c[0], c.get(1).copied().filter(|&s| s != 0).unwrap_or(c[0])])
             .collect();
+        // A second keyboard layout sits in columns 2 and 3.
+        self.second = map
+            .keysyms
+            .chunks(usize::from(map.keysyms_per_keycode).max(1))
+            .map(|c| [c.get(2).copied().unwrap_or(0), c.get(3).copied().unwrap_or(0)])
+            .collect();
         Ok(())
+    }
+
+    /// What a key press writes, in the keyboard layout that is active. [`Self::symbol`] stays
+    /// on the first layout, so that shortcuts keep their letters.
+    pub fn typed(&self, e: &KeyPressEvent) -> String {
+        let index = usize::from(e.detail.saturating_sub(self.first_key));
+        let [plain, shifted] = self.second.get(index).copied().unwrap_or([0, 0]);
+        let symbol = if ruztpi_bidi::keys::group(e.state.into()) > 0 && plain != 0 {
+            let shift = u16::from(e.state) & u16::from(ModMask::SHIFT) != 0;
+            if shift && shifted != 0 { shifted } else { plain }
+        } else {
+            self.symbol(e)
+        };
+        ruztpi_bidi::keys::text(symbol).unwrap_or_else(|| character(symbol).map(String::from).unwrap_or_default())
     }
 
     /// Key symbol of a key press. Keypad keys become their ordinary counterparts.
@@ -351,6 +374,15 @@ fn framed(
 /// Smallest size of the main window: every menu fits inside it.
 pub const MIN_W: i32 = 400;
 pub const MIN_H: i32 = 360;
+
+/// The character of a Latin-1 or Unicode key symbol.
+fn character(symbol: u32) -> Option<char> {
+    match symbol {
+        0x20..=0x7e | 0xa0..=0xff => char::from_u32(symbol),
+        0x0100_0100..=0x0110_ffff => char::from_u32(symbol - 0x0100_0000),
+        _ => None,
+    }
+}
 
 #[cfg(test)]
 mod tests {

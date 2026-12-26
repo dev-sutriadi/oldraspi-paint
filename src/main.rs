@@ -301,7 +301,8 @@ impl App {
             if !t.text.is_empty() {
                 self.begin();
                 let size = TEXT_SIZES[self.text_size];
-                self.fonts.stamp(&mut self.image, t.x, t.y, &t.text, size, self.fg);
+                let x = self.fonts.stamp_left(&t.text, size, t.x);
+                self.fonts.stamp(&mut self.image, x, t.y, &t.text, size, self.fg);
             }
         }
         if let Some(f) = self.floating.take() {
@@ -673,7 +674,7 @@ impl App {
                 0xff08 => {
                     t.text.pop();
                 }
-                _ => t.text.extend(character(symbol)),
+                _ => t.text.push_str(&self.x.typed(e)),
             }
             return Ok(());
         }
@@ -1236,10 +1237,13 @@ impl App {
             let size = TEXT_SIZES[self.text_size];
             let width = self.fonts.stamp_width(&t.text, size);
             // Draw onto a copy of the pixels under the text, so it looks as it will land.
-            let mut preview = self.image.crop(Rect::new(t.x, t.y, width + 2, size + size / 4));
-            self.fonts.stamp(&mut preview, 0, 0, &t.text, size, self.fg);
-            preview.fill_rect(Rect::new(width, 0, 1, size), self.fg);
-            view::draw_part(c, &layout, origin, &preview, (t.x, t.y), scale);
+            // Right-to-left text grows to the left of the place clicked, the caret at its left end.
+            let x = self.fonts.stamp_left(&t.text, size, t.x);
+            let (left, caret) = if x < t.x { (x - 1, 0) } else { (x, width) };
+            let mut preview = self.image.crop(Rect::new(left, t.y, width + 2, size + size / 4));
+            self.fonts.stamp(&mut preview, x - left, 0, &t.text, size, self.fg);
+            preview.fill_rect(Rect::new(caret, 0, 1, size), self.fg);
+            view::draw_part(c, &layout, origin, &preview, (left, t.y), scale);
         }
         if let Some(r) = self.selection {
             view::marquee(c, &layout, origin, r, scale);
