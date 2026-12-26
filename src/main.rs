@@ -4,6 +4,7 @@ mod draw;
 mod files;
 mod icons;
 mod menu;
+mod pen;
 mod ruztpi;
 mod scroll;
 mod view;
@@ -163,6 +164,8 @@ struct App {
     pending: Option<Next>,
     /// When the unsaved picture was captured from the screen: its suggested file name.
     captured: Option<String>,
+    /// Pressure of a drawing tablet's pen, for the brush and the eraser.
+    pen: pen::Pen,
     running: bool,
 }
 
@@ -174,6 +177,7 @@ impl App {
         let size = (need.0.clamp(640.min(limit.0), limit.0), need.1.clamp(480.min(limit.1), limit.1));
         let main = x.window(size.0, size.1, "Ruztpi Paint", &icons::app_icon(), None)?;
         let menu = Menu::new(&mut fonts);
+        let pen = pen::Pen::open(&x);
         let mut app = App {
             x, fonts, main, menu, image,
             history: History::default(),
@@ -203,6 +207,7 @@ impl App {
             held: None,
             pending: None,
             captured: None,
+            pen,
             running: true,
         };
         app.title()?;
@@ -867,7 +872,7 @@ impl App {
     }
 
     fn stroke(&mut self, a: (i32, i32), b: (i32, i32), color: u32) {
-        let size = self.size();
+        let size = self.pen.width(self.size());
         if self.tool == Tool::Eraser {
             self.image.eraser_line(a, b, size, color);
         } else {
@@ -1325,7 +1330,9 @@ impl App {
     fn main_loop(&mut self) -> Res<()> {
         while self.running {
             while let Some(event) = self.x.conn.poll_for_event()? {
-                self.event(event)?;
+                if !self.pen.event(&self.x, &event) {
+                    self.event(event)?;
+                }
             }
             let wake = self.timers();
             if !self.running {
@@ -1340,15 +1347,22 @@ impl App {
             self.x.conn.flush()?;
             match wake {
                 // Sleeps in the kernel until something happens: no CPU use while idle.
-                None => {
+                None => loop {
                     let event = self.x.conn.wait_for_event()?;
-                    self.event(event)?;
-                }
+                    // Pen pressure alone changes nothing on the screen.
+                    if !self.pen.event(&self.x, &event) {
+                        self.event(event)?;
+                        break;
+                    }
+                },
                 Some(at) => {
                     while Instant::now() < at {
                         if let Some(event) = self.x.conn.poll_for_event()? {
-                            self.event(event)?;
-                            break;
+                            if !self.pen.event(&self.x, &event) {
+                                self.event(event)?;
+                                break;
+                            }
+                            continue;
                         }
                         thread::sleep(TICK.min(at.saturating_duration_since(Instant::now())));
                     }
