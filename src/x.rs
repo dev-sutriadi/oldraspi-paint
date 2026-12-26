@@ -196,15 +196,20 @@ impl X {
     /// What a key press writes, in the keyboard layout that is active. [`Self::symbol`] stays
     /// on the first layout, so that shortcuts keep their letters.
     pub fn typed(&self, e: &KeyPressEvent) -> String {
+        let symbol = self.typed_symbol(e);
+        ruztpi_bidi::keys::text(symbol).unwrap_or_else(|| character(symbol).map(String::from).unwrap_or_default())
+    }
+
+    /// The key symbol of a press in the active layout, for text boxes and file dialogs.
+    pub fn typed_symbol(&self, e: &KeyPressEvent) -> u32 {
         let index = usize::from(e.detail.saturating_sub(self.first_key));
         let [plain, shifted] = self.second.get(index).copied().unwrap_or([0, 0]);
-        let symbol = if ruztpi_bidi::keys::group(e.state.into()) > 0 && plain != 0 {
+        if ruztpi_bidi::keys::group(e.state.into()) > 0 && plain != 0 {
             let shift = u16::from(e.state) & u16::from(ModMask::SHIFT) != 0;
             if shift && shifted != 0 { shifted } else { plain }
         } else {
             self.symbol(e)
-        };
-        ruztpi_bidi::keys::text(symbol).unwrap_or_else(|| character(symbol).map(String::from).unwrap_or_default())
+        }
     }
 
     /// Key symbol of a key press. Keypad keys become their ordinary counterparts.

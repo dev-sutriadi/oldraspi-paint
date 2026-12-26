@@ -1,6 +1,6 @@
 [package]
 name = "oldraspi-paint"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2021"
 rust-version = "1.88"
 description = "A lightweight X11 pixel painting and screenshot program for Raspberry Pi 1"
@@ -11,9 +11,9 @@ name = "rpaint"
 path = "src/main.rs"
 
 [dependencies]
-ruztpi-bidi = { git = "https://github.com/dev-sutriadi/oldraspi-common", rev = "970e71c5ba7eab60336b60209e600ce6cee0269c" }
-ruztpi-dialog = { git = "https://github.com/dev-sutriadi/oldraspi-common", tag = "v0.9.0" }
-ruztpi-icons = { git = "https://github.com/dev-sutriadi/oldraspi-common", tag = "v0.9.0" }
+ruztpi-bidi = { git = "https://github.com/dev-sutriadi/oldraspi-common", rev = "d0d90a7954cc5b1a009fb2c1098beb162682154d" }
+ruztpi-dialog = { git = "https://github.com/dev-sutriadi/oldraspi-common", rev = "d0d90a7954cc5b1a009fb2c1098beb162682154d" }
+ruztpi-icons = { git = "https://github.com/dev-sutriadi/oldraspi-common", rev = "d0d90a7954cc5b1a009fb2c1098beb162682154d" }
 ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
 libc = "0.2"
 memmap2 = "0.9"
