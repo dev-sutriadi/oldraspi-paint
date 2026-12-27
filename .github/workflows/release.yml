@@ -66,15 +66,6 @@ jobs:
           sha256sum rpaint-armv6-musl.tar.gz > rpaint-armv6-musl.tar.gz.sha256
           ls -lh
 
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: rpaint-armv6-musl
-          path: |
-            dist/rpaint-armv6-musl.tar.gz
-            dist/rpaint-armv6-musl.tar.gz.sha256
-          if-no-files-found: error
-
       # Cargo.toml decides the version. A version that already has a tag publishes nothing,
       # and a tag is created only after the tests, the ARMv6 build and the ELF checks pass.
       - name: Create release tag for a new version
