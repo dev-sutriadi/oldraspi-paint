@@ -80,6 +80,17 @@ impl Bitmap {
         walk(a, b, |x, y| self.square(x, y, size, c));
     }
 
+    /// A line whose width goes evenly from `sizes.0` to `sizes.1`, so that pen pressure
+    /// shows as a taper and not as steps. `square` is the eraser's tip.
+    pub fn taper(&mut self, a: (i32, i32), b: (i32, i32), sizes: (i32, i32), square: bool, c: u32) {
+        let length = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
+        walk(a, b, |x, y| {
+            let done = (x - a.0).abs().max((y - a.1).abs());
+            let size = sizes.0 + (sizes.1 - sizes.0) * done / length;
+            if square { self.square(x, y, size, c) } else { self.dot(x, y, size, c) }
+        });
+    }
+
     pub fn rectangle(&mut self, r: Rect, size: i32, fill: Fill, fg: u32, bg: u32) {
         match fill {
             Fill::Solid => return self.fill_rect(r, fg),
@@ -359,6 +370,20 @@ mod tests {
         assert_eq!((b.get(2, 2), b.get(6, 6), b.get(1, 1), b.get(0, 0)), (Some(3), Some(3), Some(1), Some(0)));
         b.flood(0, 0, 4);
         assert_eq!(b.px.iter().filter(|&&p| p == 4).count(), 81 - 49);
+    }
+
+    #[test]
+    fn a_taper_widens_along_the_line() {
+        let mut b = Bitmap::new(40, 20, 0);
+        b.taper((5, 10), (30, 10), (1, 9), false, 1);
+        let width = |x: i32| (0..20).filter(|&y| b.get(x, y) == Some(1)).count();
+        assert_eq!(width(5), 1);
+        assert!(width(18) > 2 && width(18) < 9, "{}", width(18));
+        assert_eq!(width(30), 9);
+        // A single point is a dot of the newer width.
+        let mut b = Bitmap::new(9, 9, 0);
+        b.taper((4, 4), (4, 4), (3, 3), true, 1);
+        assert_eq!(b.px.iter().filter(|&&p| p == 1).count(), 9);
     }
 
     #[test]

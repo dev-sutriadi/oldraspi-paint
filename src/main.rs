@@ -71,10 +71,22 @@ impl Tool {
     }
 }
 
+/// How much of the main window is out of date. Redrawing all of it for every pen sample
+/// is far too slow for a Pi 1.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Stale {
+    Nothing,
+    /// The pointer position in the status bar.
+    Status,
+    /// Picture pixels painted by a stroke.
+    Ink(Rect),
+    All,
+}
+
 /// What the pointer is doing between press and release.
 enum Drag {
     /// Pencil, brush or eraser; the last point painted.
-    Stroke { last: (i32, i32), color: u32 },
+    Stroke { last: (i32, i32), color: u32, width: i32 },
     /// Line, rectangle or ellipse being sized; `dirty` is what the preview painted.
     Shape { from: (i32, i32), fg: u32, bg: u32, dirty: Rect },
     Select { from: (i32, i32) },
@@ -166,6 +178,8 @@ struct App {
     captured: Option<String>,
     /// Pressure of a drawing tablet's pen, for the brush and the eraser.
     pen: pen::Pen,
+    /// What the window needs to show the latest events.
+    stale: Stale,
     running: bool,
 }
 
@@ -177,18 +191,20 @@ impl App {
         let size = (need.0.clamp(640.min(limit.0), limit.0), need.1.clamp(480.min(limit.1), limit.1));
         let main = x.window(size.0, size.1, "Ruztpi Paint", &icons::app_icon(), None)?;
         let menu = Menu::new(&mut fonts);
-        let pen = pen::Pen::open(&x);
+        let pen = pen::Pen::open(&x, main.win);
+        // With a pen at hand, start with a brush wide enough to show its pressure.
+        let (tool, brush) = if pen.connected() { (Tool::Brush, SIZES.len() - 1) } else { (Tool::Pencil, 2) };
         let mut app = App {
             x, fonts, main, menu, image,
             history: History::default(),
             before: None,
             path, modified,
-            tool: Tool::Pencil,
-            previous: Tool::Pencil,
+            tool,
+            previous: tool,
             fg: 0x000000,
             bg: 0xffffff,
             palette: PALETTE,
-            sizes: [2, 2, 0],
+            sizes: [brush, 2, 0],
             fill: Fill::Outline,
             text_size: 1,
             zoom: ACTUAL,
@@ -208,6 +224,7 @@ impl App {
             pending: None,
             captured: None,
             pen,
+            stale: Stale::All,
             running: true,
         };
         app.title()?;
@@ -814,8 +831,9 @@ impl App {
                     (Tool::Eraser, true) => self.fg,
                     _ => color,
                 };
-                self.stroke(at, at, color);
-                self.drag = Some(Drag::Stroke { last: at, color });
+                let width = self.pen.width(self.size());
+                self.stroke(at, at, (width, width), color);
+                self.drag = Some(Drag::Stroke { last: at, color, width });
             }
             Tool::Fill => {
                 self.begin();
@@ -872,13 +890,12 @@ impl App {
         }
     }
 
-    fn stroke(&mut self, a: (i32, i32), b: (i32, i32), color: u32) {
-        let size = self.pen.width(self.size());
-        if self.tool == Tool::Eraser {
-            self.image.eraser_line(a, b, size, color);
-        } else {
-            self.image.line(a, b, size, color);
-        }
+    /// Paints one segment and returns the picture pixels it may have touched.
+    fn stroke(&mut self, a: (i32, i32), b: (i32, i32), widths: (i32, i32), color: u32) -> Rect {
+        self.image.taper(a, b, widths, self.tool == Tool::Eraser, color);
+        let size = widths.0.max(widths.1);
+        let r = span(a, b);
+        Rect::new(r.x - size, r.y - size, r.w + 2 * size, r.h + 2 * size)
     }
 
     /// Redraws the preview of a shape from its start to `to`.
@@ -917,9 +934,15 @@ impl App {
         self.pointer = (self.layout().spot(x, y) == Some(Spot::Canvas) && self.image.rect().contains(at.0, at.1))
             .then_some(at);
         match self.drag {
-            Some(Drag::Stroke { last, color }) => {
-                self.stroke(last, at, color);
-                self.drag = Some(Drag::Stroke { last: at, color });
+            Some(Drag::Stroke { last, color, width }) => {
+                let next = self.pen.width(self.size());
+                let painted = self.stroke(last, at, (width, next), color);
+                self.drag = Some(Drag::Stroke { last: at, color, width: next });
+                self.stale = match self.stale {
+                    Stale::All => Stale::All,
+                    Stale::Ink(r) => Stale::Ink(union(r, painted)),
+                    _ => Stale::Ink(painted),
+                };
             }
             Some(Drag::Shape { .. }) => self.shape(at, state & u16::from(ModMask::SHIFT) != 0),
             Some(Drag::Select { from }) => {
@@ -1189,6 +1212,17 @@ impl App {
             }
             _ => return Ok(()),
         };
+        // Painting and merely moving the pointer are frequent and change little.
+        let light = window == self.main.win
+            && matches!(event, Event::MotionNotify(_))
+            && matches!(self.drag, None | Some(Drag::Stroke { .. }))
+            && self.menu.open.is_none()
+            && self.dialog.is_none();
+        if !light {
+            self.stale = Stale::All;
+        } else if self.stale == Stale::Nothing {
+            self.stale = Stale::Status;
+        }
         if window != self.main.win {
             if self.dialog.as_ref().is_some_and(|d| d.0.win == window) {
                 return self.dialog_event(&event);
@@ -1222,6 +1256,45 @@ impl App {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Brings the window up to date with as little work as the events allow.
+    fn refresh(&mut self) -> Res<()> {
+        let stale = std::mem::replace(&mut self.stale, Stale::Nothing);
+        match stale {
+            Stale::Nothing => {}
+            Stale::All => {
+                self.draw();
+                self.x.present(&mut self.main)?;
+            }
+            Stale::Status => {
+                let bar = self.draw_status();
+                self.x.present_part(&mut self.main, bar)?;
+            }
+            Stale::Ink(part) => {
+                let layout = self.layout();
+                let c = &mut self.main.canvas;
+                let changed = view::draw_changed(c, &layout, &self.image, ZOOMS[self.zoom], self.scroll, self.grid, part);
+                self.x.present_part(&mut self.main, changed)?;
+                let bar = self.draw_status();
+                self.x.present_part(&mut self.main, bar)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Draws the status bar and returns where it is.
+    fn draw_status(&mut self) -> Rect {
+        let position = self.pointer.map_or_else(String::new, |p| format!("{}, {}", p.0, p.1));
+        let selection = self.selection.map_or_else(String::new, |r| format!("{} x {}", r.w, r.h));
+        let (w, h) = match self.drag {
+            Some(Drag::Resize { size, .. }) => size,
+            _ => (self.image.w, self.image.h),
+        };
+        let size = format!("{w} x {h}");
+        let zoom = format!("{}%", self.scale());
+        let c = &mut self.main.canvas;
+        view::draw_status(c, &mut self.fonts, self.tool.hint(), [&position, &selection, &size, &zoom])
     }
 
     fn draw(&mut self) {
@@ -1276,12 +1349,8 @@ impl App {
         };
         view::draw_toolbox(c, &mut self.fonts, &layout, self.tool, &chosen);
         view::draw_palette(c, &layout, &self.palette, self.fg, self.bg);
-        let position = self.pointer.map_or_else(String::new, |p| format!("{}, {}", p.0, p.1));
-        let selection = self.selection.map_or_else(String::new, |r| format!("{} x {}", r.w, r.h));
-        let (w, h) = resizing.unwrap_or((self.image.w, self.image.h));
-        let size = format!("{w} x {h}");
-        let zoom = format!("{scale}%");
-        view::draw_status(c, &mut self.fonts, self.tool.hint(), [&position, &selection, &size, &zoom]);
+        self.draw_status();
+        let c = &mut self.main.canvas;
         self.menu.draw_bar(c, &mut self.fonts);
         let state = self.state();
         self.menu.draw_drop_down(&mut self.main.canvas, &mut self.fonts, &state);
@@ -1317,6 +1386,7 @@ impl App {
     fn timers(&mut self) -> Option<Instant> {
         let now = Instant::now();
         if self.repeat_at.is_some_and(|at| at <= now) {
+            self.stale = Stale::All;
             let held = match (&mut self.dialog, &self.drag) {
                 (Some((_, Dialog::File(d))), _) => d.repeat(),
                 (None, &Some(Drag::Bar { vertical, part, .. })) if part != Part::Thumb => {
@@ -1332,19 +1402,24 @@ impl App {
         self.repeat_at
     }
 
+    /// Handles an event as it came from the server; `false` when there was nothing in it.
+    fn incoming(&mut self, event: Event) -> Res<bool> {
+        match self.pen.translate(&self.x, event) {
+            Some(event) => self.event(event).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
     fn main_loop(&mut self) -> Res<()> {
         while self.running {
             while let Some(event) = self.x.conn.poll_for_event()? {
-                if !self.pen.event(&self.x, &event) {
-                    self.event(event)?;
-                }
+                self.incoming(event)?;
             }
             let wake = self.timers();
             if !self.running {
                 break;
             }
-            self.draw();
-            self.x.present(&mut self.main)?;
+            self.refresh()?;
             self.draw_dialog();
             if let Some((surface, _)) = &mut self.dialog {
                 self.x.present(surface)?;
@@ -1354,17 +1429,14 @@ impl App {
                 // Sleeps in the kernel until something happens: no CPU use while idle.
                 None => loop {
                     let event = self.x.conn.wait_for_event()?;
-                    // Pen pressure alone changes nothing on the screen.
-                    if !self.pen.event(&self.x, &event) {
-                        self.event(event)?;
+                    if self.incoming(event)? {
                         break;
                     }
                 },
                 Some(at) => {
                     while Instant::now() < at {
                         if let Some(event) = self.x.conn.poll_for_event()? {
-                            if !self.pen.event(&self.x, &event) {
-                                self.event(event)?;
+                            if self.incoming(event)? {
                                 break;
                             }
                             continue;
@@ -1376,6 +1448,12 @@ impl App {
         }
         Ok(())
     }
+}
+
+/// The smallest rectangle around both.
+fn union(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect::new(x, y, (a.x + a.w).max(b.x + b.w) - x, (a.y + a.h).max(b.y + b.h) - y)
 }
 
 /// The buttons of a small dialog, centred.

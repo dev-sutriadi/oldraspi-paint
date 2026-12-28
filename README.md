@@ -11,7 +11,8 @@ A small pixel painting and screenshot program in classic Windows style for Alpin
 - Move, cut, copy and paste a selection; crop to it
 - Change the canvas size by dragging the squares at its right edge, bottom edge or corner
 - Zoom 25% to 800% with a pixel grid
-- Pen pressure of a drawing tablet: the brush and eraser get thinner with a lighter touch
+- Pen pressure of a drawing tablet: the brush and eraser get thinner with a lighter touch, tapering smoothly along the stroke. With a tablet connected, Paint starts with the widest brush. The pencil stays one pixel
+- While painting, only the changed part of the window is redrawn
 - Undo and redo; flip, rotate, invert, canvas size up to 2048 x 2048
 - Opens PNG, BMP, JPEG and GIF; saves PNG, BMP and JPEG
 - Takes screenshots and opens them for editing
