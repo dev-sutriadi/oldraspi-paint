@@ -100,7 +100,24 @@ impl OutputFormat {
     fn convert_row(&self, src: &[u32], out: &mut Vec<u8>) {
         let start = out.len();
         let bytes = (self.bpp as usize / 8).clamp(1, 4);
-        for &rgb in src {
+        // The usual screens, without working out the masks for every pixel.
+        let common = match (self.bpp, self.masks, self.msb_first) {
+            (16, [0xf800, 0x07e0, 0x001f], false) => {
+                for &rgb in src {
+                    let value = (rgb >> 8 & 0xf800) | (rgb >> 5 & 0x07e0) | (rgb >> 3 & 0x001f);
+                    out.extend_from_slice(&(value as u16).to_le_bytes());
+                }
+                true
+            }
+            (32, [0xff0000, 0xff00, 0xff], false) => {
+                for &rgb in src {
+                    out.extend_from_slice(&(rgb & 0xffffff).to_le_bytes());
+                }
+                true
+            }
+            _ => false,
+        };
+        for &rgb in src.iter().filter(|_| !common) {
             let value = self.pixel(rgb);
             if self.msb_first {
                 out.extend_from_slice(&value.to_be_bytes()[4 - bytes..]);
@@ -338,6 +355,20 @@ impl X {
         self.put(s.win, &s.canvas, r)?;
         self.conn.flush()?;
         s.shown = Some(s.canvas.clone());
+        Ok(())
+    }
+
+    /// Sends one part that is known to have changed, without comparing the whole window.
+    pub fn present_part(&self, s: &mut Surface, r: Rect) -> Res<()> {
+        let Some(old) = &mut s.shown else { return self.present(s) };
+        if r.w == 0 || r.h == 0 {
+            return Ok(());
+        }
+        self.put(s.win, &s.canvas, r)?;
+        for y in r.y..r.y + r.h {
+            let at = (y * s.canvas.w + r.x) as usize..(y * s.canvas.w + r.x + r.w) as usize;
+            old.px[at.clone()].copy_from_slice(&s.canvas.px[at]);
+        }
         Ok(())
     }
 

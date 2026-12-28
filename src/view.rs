@@ -192,11 +192,15 @@ pub fn draw_picture(c: &mut Canvas, l: &Layout, image: &Bitmap, zoom: i32, scrol
     let area = Rect::new(TOOLBOX_W, MENU_H, c.w - TOOLBOX_W, (c.h - MENU_H - COLORS_H - STATUS_H).max(4));
     c.field(area, WORKSPACE);
     c.fill(v, WORKSPACE);
-    let origin = l.origin(scroll);
-    draw_part(c, l, origin, image, (0, 0), zoom);
+    draw_pixels(c, v, l.origin(scroll), image, zoom, grid);
+}
+
+/// The picture and its grid, as far as they lie inside `clip`.
+fn draw_pixels(c: &mut Canvas, clip: Rect, origin: (i32, i32), image: &Bitmap, zoom: i32, grid: bool) {
+    sample(c, clip, origin, image, (0, 0), zoom);
     if grid && zoom >= 400 {
         let scale = zoom / 100;
-        let shown = intersect(Rect::new(origin.0, origin.1, shown(image.w, zoom), shown(image.h, zoom)), v);
+        let shown = intersect(Rect::new(origin.0, origin.1, shown(image.w, zoom), shown(image.h, zoom)), clip);
         let first = |from: i32, origin: i32| from + (scale - (from - origin).rem_euclid(scale)) % scale;
         let mut x = first(shown.x, origin.0);
         while x < shown.x + shown.w {
@@ -211,6 +215,29 @@ pub fn draw_picture(c: &mut Canvas, l: &Layout, image: &Bitmap, zoom: i32, scrol
     }
 }
 
+/// Redraws only the picture pixels in `part`, while a stroke is being painted.
+/// Returns the rectangle of the window that changed.
+pub fn draw_changed(
+    c: &mut Canvas,
+    l: &Layout,
+    image: &Bitmap,
+    zoom: i32,
+    scroll: (i32, i32),
+    grid: bool,
+    part: Rect,
+) -> Rect {
+    let part = intersect(part, image.rect());
+    let origin = l.origin(scroll);
+    // One pixel more on the far sides makes up for rounding at small zooms.
+    let (x0, y0) = (origin.0 + shown(part.x, zoom), origin.1 + shown(part.y, zoom));
+    let (x1, y1) = (origin.0 + shown(part.x + part.w, zoom) + 1, origin.1 + shown(part.y + part.h, zoom) + 1);
+    let picture = Rect::new(origin.0, origin.1, shown(image.w, zoom), shown(image.h, zoom));
+    let clip = intersect(intersect(Rect::new(x0, y0, x1 - x0, y1 - y0), picture), l.view);
+    let clip = intersect(clip, Rect::new(0, 0, c.w, c.h));
+    draw_pixels(c, clip, origin, image, zoom, grid);
+    clip
+}
+
 pub fn draw_handles(c: &mut Canvas, l: &Layout, scroll: (i32, i32)) {
     for handle in Handle::ALL {
         let r = intersect(l.handle_rect(handle, scroll), l.view);
@@ -221,16 +248,36 @@ pub fn draw_handles(c: &mut Canvas, l: &Layout, scroll: (i32, i32)) {
 
 /// Scaled pixels of `part`, whose corner is at picture position `at`, clipped to the view.
 pub fn draw_part(c: &mut Canvas, l: &Layout, origin: (i32, i32), part: &Bitmap, at: (i32, i32), zoom: i32) {
+    sample(c, l.view, origin, part, at, zoom);
+}
+
+fn sample(c: &mut Canvas, clip: Rect, origin: (i32, i32), part: &Bitmap, at: (i32, i32), zoom: i32) {
     let (left, top) = (origin.0 + shown(at.0, zoom), origin.1 + shown(at.1, zoom));
     let size = (shown(at.0 + part.w, zoom) - shown(at.0, zoom), shown(at.1 + part.h, zoom) - shown(at.1, zoom));
-    let r = intersect(intersect(Rect::new(left, top, size.0, size.1), l.view), Rect::new(0, 0, c.w, c.h));
+    let r = intersect(intersect(Rect::new(left, top, size.0, size.1), clip), Rect::new(0, 0, c.w, c.h));
+    if r.w == 0 || r.h == 0 {
+        return;
+    }
     // Sampled from the picture corner, so that floating pixels line up with those below.
     let source = |d: i32, at: i32, len: i32| (pixel(d, zoom) - at).clamp(0, len - 1);
+    // The Pi 1 has no divide instruction, so the columns are worked out once, and at
+    // actual size whole rows are copied.
+    let columns: Vec<usize> = if zoom == 100 {
+        Vec::new()
+    } else {
+        (r.x..r.x + r.w).map(|x| source(x - origin.0, at.0, part.w) as usize).collect()
+    };
     for y in r.y..r.y + r.h {
         let row = (source(y - origin.1, at.1, part.h) * part.w) as usize;
-        let out = (y * c.w) as usize;
-        for x in r.x..r.x + r.w {
-            c.px[out + x as usize] = part.px[row + source(x - origin.0, at.0, part.w) as usize];
+        let out = (y * c.w + r.x) as usize;
+        let out = &mut c.px[out..out + r.w as usize];
+        if zoom == 100 {
+            let from = row + (r.x - left) as usize;
+            out.copy_from_slice(&part.px[from..from + out.len()]);
+        } else {
+            for (to, &x) in out.iter_mut().zip(&columns) {
+                *to = part.px[row + x];
+            }
         }
     }
 }
@@ -322,7 +369,7 @@ pub fn draw_palette(c: &mut Canvas, l: &Layout, palette: &[u32; 28], fg: u32, bg
     }
 }
 
-pub fn draw_status(c: &mut Canvas, f: &mut Fonts, hint: &str, cells: [&str; 4]) {
+pub fn draw_status(c: &mut Canvas, f: &mut Fonts, hint: &str, cells: [&str; 4]) -> Rect {
     let y = c.h - STATUS_H;
     c.fill(Rect::new(0, y, c.w, STATUS_H), FACE);
     let mut right = c.w - 2;
@@ -337,6 +384,7 @@ pub fn draw_status(c: &mut Canvas, f: &mut Fonts, hint: &str, cells: [&str; 4]) 
     c.sunken(r);
     let text = f.fit(hint, r.w - 8);
     f.text(c, r.x + 4, r.y + 1, &text, DARK);
+    intersect(Rect::new(0, y, c.w, STATUS_H), Rect::new(0, 0, c.w, c.h))
 }
 
 #[cfg(test)]
