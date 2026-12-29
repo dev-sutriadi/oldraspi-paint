@@ -44,6 +44,9 @@ impl Bitmap {
 
     pub fn fill_rect(&mut self, r: Rect, c: u32) {
         let r = intersect(r, self.rect());
+        if r.w == 0 {
+            return;
+        }
         for y in r.y..r.y + r.h {
             let at = (y * self.w + r.x) as usize;
             self.px[at..at + r.w as usize].fill(c);
@@ -115,25 +118,58 @@ impl Bitmap {
             let dy = (f64::from(y - r.y) + 0.5 - f64::from(r.h) / 2.0) / b;
             dx * dx + dy * dy <= 1.0
         };
+        // The first and one past the last column of row `y` that lie inside. Worked out
+        // from the equation and then settled by the test itself, one square root a row.
+        let span = |y: i32, shrink: i32| -> (i32, i32) {
+            let (a, b) = (f64::from(r.w) / 2.0 - f64::from(shrink), f64::from(r.h) / 2.0 - f64::from(shrink));
+            if a <= 0.0 || b <= 0.0 {
+                return (0, 0);
+            }
+            let dy = (f64::from(y - r.y) + 0.5 - f64::from(r.h) / 2.0) / b;
+            let half = a * (1.0 - dy * dy).max(0.0).sqrt();
+            let middle = f64::from(r.x) + f64::from(r.w) / 2.0 - 0.5;
+            let (mut from, mut to) = ((middle - half).ceil() as i32, (middle + half).floor() as i32 + 1);
+            while inside(from - 1, y, shrink) {
+                from -= 1;
+            }
+            while from < to && !inside(from, y, shrink) {
+                from += 1;
+            }
+            while inside(to, y, shrink) {
+                to += 1;
+            }
+            while to > from && !inside(to - 1, y, shrink) {
+                to -= 1;
+            }
+            (from, to)
+        };
         let area = intersect(r, self.rect());
         for y in area.y..area.y + area.h {
-            for x in area.x..area.x + area.w {
-                if !inside(x, y, 0) {
-                    continue;
-                }
-                // A thin border is what has a neighbour outside, so it has no gaps; a wide one
-                // is what lies outside a smaller ellipse, so it keeps its thickness.
-                let core = if size <= 1 {
-                    inside(x - 1, y, 0) && inside(x + 1, y, 0) && inside(x, y - 1, 0) && inside(x, y + 1, 0)
-                } else {
-                    inside(x, y, size)
-                };
-                match fill {
-                    Fill::Solid => self.set(x, y, fg),
-                    _ if !core => self.set(x, y, fg),
-                    Fill::Both => self.set(x, y, bg),
-                    Fill::Outline => {}
-                }
+            let (from, to) = span(y, 0);
+            if from >= to {
+                continue;
+            }
+            let row = |from: i32, to: i32| Rect::new(from, y, (to - from).max(0), 1);
+            if fill == Fill::Solid {
+                self.fill_rect(row(from, to), fg);
+                continue;
+            }
+            // A thin border is what has a neighbour outside, so it has no gaps; a wide one
+            // is what lies outside a smaller ellipse, so it keeps its thickness.
+            let (core_from, core_to) = if size <= 1 {
+                let (up, down) = (span(y - 1, 0), span(y + 1, 0));
+                ((from + 1).max(up.0).max(down.0), (to - 1).min(up.1).min(down.1))
+            } else {
+                span(y, size)
+            };
+            if core_from >= core_to {
+                self.fill_rect(row(from, to), fg);
+                continue;
+            }
+            self.fill_rect(row(from, core_from), fg);
+            self.fill_rect(row(core_to, to), fg);
+            if fill == Fill::Both {
+                self.fill_rect(row(core_from, core_to), bg);
             }
         }
     }
@@ -182,6 +218,18 @@ impl Bitmap {
             px.extend_from_slice(&self.px[at..at + r.w as usize]);
         }
         Bitmap { w: r.w, h: r.h, px }
+    }
+
+    /// Takes the pixels of `r` back from `from`, a picture of the same size.
+    pub fn restore(&mut self, from: &Bitmap, r: Rect) {
+        let r = intersect(r, self.rect());
+        if r.w == 0 {
+            return;
+        }
+        for y in r.y..r.y + r.h {
+            let at = (y * self.w + r.x) as usize..(y * self.w + r.x + r.w) as usize;
+            self.px[at.clone()].copy_from_slice(&from.px[at]);
+        }
     }
 
     pub fn paste(&mut self, from: &Bitmap, x: i32, y: i32) {
@@ -281,38 +329,137 @@ pub fn span(a: (i32, i32), b: (i32, i32)) -> Rect {
     Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs() + 1, (a.1 - b.1).abs() + 1)
 }
 
+/// Boxes that together hold everything a line, rectangle or ellipse from `from` to `to`
+/// paints. An outline is long and thin, so many small boxes are far less to redraw than
+/// the one around all of it.
+pub fn shape_parts(shape: Shape, from: (i32, i32), to: (i32, i32), size: i32) -> Vec<Rect> {
+    /// About how long a piece of outline is.
+    const PIECE: i32 = 48;
+    let r = span(from, to);
+    let grow = |a: Rect| Rect::new(a.x - size, a.y - size, a.w + 2 * size, a.h + 2 * size);
+    let pieces = |a: (i32, i32), b: (i32, i32)| {
+        let n = (a.0 - b.0).abs().max((a.1 - b.1).abs()) / PIECE + 1;
+        let at = move |i: i32| (a.0 + (b.0 - a.0) * i / n, a.1 + (b.1 - a.1) * i / n);
+        (0..n).map(move |i| grow(span(at(i), at(i + 1))))
+    };
+    let (x1, y1) = (r.x + r.w - 1, r.y + r.h - 1);
+    match shape {
+        Shape::Line => pieces(from, to).collect(),
+        Shape::Frame => [((r.x, r.y), (x1, r.y)), ((r.x, y1), (x1, y1)), ((r.x, r.y), (r.x, y1)), ((x1, r.y), (x1, y1))]
+            .into_iter()
+            .flat_map(|(a, b)| pieces(a, b))
+            .collect(),
+        // A multiple of four steps, so that every arc only goes one way across and down
+        // and the box of its ends holds it.
+        Shape::Oval => {
+            let n = 4 * ((r.w + r.h) / (2 * PIECE) + 1);
+            let (a, b) = (f64::from(r.w) / 2.0, f64::from(r.h) / 2.0);
+            let at = |i: i32| {
+                let angle = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+                let (x, y) = (f64::from(r.x) + a + a * angle.cos(), f64::from(r.y) + b + b * angle.sin());
+                (x.round() as i32, y.round() as i32)
+            };
+            (0..n).map(|i| grow(span(at(i), at(i + 1)))).collect()
+        }
+        Shape::Filled => vec![grow(r)],
+    }
+}
+
+/// How the outline of a shape runs.
+#[derive(Clone, Copy, Debug)]
+pub enum Shape {
+    Line,
+    Frame,
+    Oval,
+    /// Filled inside, so the whole box changes.
+    Filled,
+}
+
+/// Old pixels as kept for undo. Drawings are mostly runs of one colour, which take far
+/// less room as such, so that many strokes do not fill the small memory of a Pi 1.
+enum Saved {
+    Runs { w: i32, h: i32, runs: Vec<(u32, u32)> },
+    Plain(Bitmap),
+}
+
+impl Saved {
+    fn new(image: Bitmap) -> Saved {
+        // A run takes the room of two pixels; give up once plain is smaller.
+        let limit = image.px.len() / 2;
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for &colour in &image.px {
+            match runs.last_mut() {
+                Some((last, n)) if *last == colour => *n += 1,
+                _ => {
+                    if runs.len() >= limit {
+                        return Saved::Plain(image);
+                    }
+                    runs.push((colour, 1));
+                }
+            }
+        }
+        runs.shrink_to_fit();
+        Saved::Runs { w: image.w, h: image.h, runs }
+    }
+
+    fn size(&self) -> (i32, i32) {
+        match self {
+            Saved::Runs { w, h, .. } => (*w, *h),
+            Saved::Plain(image) => (image.w, image.h),
+        }
+    }
+
+    fn into_bitmap(self) -> Bitmap {
+        match self {
+            Saved::Plain(image) => image,
+            Saved::Runs { w, h, runs } => {
+                let mut px = Vec::with_capacity((w * h) as usize);
+                for (colour, n) in runs {
+                    px.resize(px.len() + n as usize, colour);
+                }
+                Bitmap { w, h, px }
+            }
+        }
+    }
+}
+
 /// What brings a picture back to an earlier state.
 enum Step {
     /// Old pixels of one area, for a change that kept the size.
-    Area { x: i32, y: i32, old: Bitmap },
-    Whole(Bitmap),
+    Area { x: i32, y: i32, old: Saved },
+    Whole(Saved),
 }
 
 impl Step {
+    /// The room it takes, counted in pixels.
     fn pixels(&self) -> usize {
         match self {
-            Step::Area { old, .. } | Step::Whole(old) => old.px.len(),
+            Step::Area { old, .. } | Step::Whole(old) => match old {
+                Saved::Runs { runs, .. } => 2 * runs.len(),
+                Saved::Plain(image) => image.px.len(),
+            },
         }
     }
 
     /// The step that turns `now` back into `before`, or nothing if they are equal.
     fn between(before: &Bitmap, now: &Bitmap) -> Option<Step> {
         if (before.w, before.h) != (now.w, now.h) {
-            return Some(Step::Whole(before.clone()));
+            return Some(Step::Whole(Saved::new(before.clone())));
         }
         let r = before.difference(now)?;
-        Some(Step::Area { x: r.x, y: r.y, old: before.crop(r) })
+        Some(Step::Area { x: r.x, y: r.y, old: Saved::new(before.crop(r)) })
     }
 
     /// Applies the step and returns its opposite.
     fn apply(self, image: &mut Bitmap) -> Step {
         match self {
             Step::Area { x, y, old } => {
-                let now = image.crop(Rect::new(x, y, old.w, old.h));
-                image.paste(&old, x, y);
+                let (w, h) = old.size();
+                let now = Saved::new(image.crop(Rect::new(x, y, w, h)));
+                image.paste(&old.into_bitmap(), x, y);
                 Step::Area { x, y, old: now }
             }
-            Step::Whole(old) => Step::Whole(std::mem::replace(image, old)),
+            Step::Whole(old) => Step::Whole(Saved::new(std::mem::replace(image, old.into_bitmap()))),
         }
     }
 }
@@ -361,6 +508,77 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ellipse_by_rows_matches_testing_every_pixel() {
+        for (w, h) in (1..48).flat_map(|w| (1..48).map(move |h| (w, h))) {
+            for (size, fill) in [1, 2, 4, 8].iter().flat_map(|&s| [Fill::Outline, Fill::Both, Fill::Solid].map(|f| (s, f))) {
+                // Partly outside the picture, too.
+                let r = Rect::new(-3, 2, w, h);
+                let mut fast = Bitmap::new(40, 40, 0);
+                fast.ellipse(r, size, fill, 1, 2);
+                let inside = |x: i32, y: i32, shrink: i32| {
+                    let (a, b) = (f64::from(w) / 2.0 - f64::from(shrink), f64::from(h) / 2.0 - f64::from(shrink));
+                    let dx = (f64::from(x - r.x) + 0.5 - f64::from(w) / 2.0) / a;
+                    let dy = (f64::from(y - r.y) + 0.5 - f64::from(h) / 2.0) / b;
+                    a > 0.0 && b > 0.0 && dx * dx + dy * dy <= 1.0
+                };
+                let mut slow = Bitmap::new(40, 40, 0);
+                for y in 0..40 {
+                    for x in (0..40).filter(|&x| r.contains(x, y) && inside(x, y, 0)) {
+                        let core = if size <= 1 {
+                            [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().all(|d| inside(x + d.0, y + d.1, 0))
+                        } else {
+                            inside(x, y, size)
+                        };
+                        match fill {
+                            Fill::Solid => slow.set(x, y, 1),
+                            _ if !core => slow.set(x, y, 1),
+                            Fill::Both => slow.set(x, y, 2),
+                            Fill::Outline => {}
+                        }
+                    }
+                }
+                assert!(fast.px == slow.px, "{w}x{h} size {size} {}", fill as usize);
+            }
+        }
+    }
+
+    #[test]
+    fn the_boxes_of_a_shape_hold_all_it_paints() {
+        let ends = [(5, 5), (290, 7), (8, 180), (250, 190), (100, 100), (-30, 60), (320, 220), (6, 6)];
+        for (from, to) in ends.iter().flat_map(|&a| ends.iter().map(move |&b| (a, b))) {
+            for size in [1, 2, 4, 8] {
+                for shape in [Shape::Line, Shape::Frame, Shape::Oval, Shape::Filled] {
+                    let mut b = Bitmap::new(300, 200, 0);
+                    match shape {
+                        Shape::Line => b.line(from, to, size, 1),
+                        Shape::Frame => b.rectangle(span(from, to), size, Fill::Outline, 1, 2),
+                        Shape::Oval => b.ellipse(span(from, to), size, Fill::Outline, 1, 2),
+                        Shape::Filled => b.ellipse(span(from, to), size, Fill::Both, 1, 2),
+                    }
+                    for part in shape_parts(shape, from, to, size) {
+                        b.restore(&Bitmap::new(300, 200, 0), part);
+                    }
+                    assert!(b.px.iter().all(|&p| p == 0), "{shape:?} {from:?} {to:?} size {size}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keeps_old_pixels_in_little_room() {
+        let mut drawing = Bitmap::new(100, 100, 1);
+        drawing.line((0, 0), (99, 99), 2, 2);
+        let saved = Saved::new(drawing.clone());
+        assert!(matches!(&saved, Saved::Runs { runs, .. } if runs.len() < 400));
+        assert!(saved.into_bitmap().px == drawing.px);
+        // Every pixel different: kept as it is.
+        let noise = Bitmap { w: 4, h: 4, px: (0..16).collect() };
+        let saved = Saved::new(noise.clone());
+        assert!(matches!(saved, Saved::Plain(_)));
+        assert!(saved.into_bitmap().px == noise.px);
+    }
 
     #[test]
     fn flood_stays_inside_the_outline() {

@@ -352,9 +352,15 @@ impl X {
             None => Some(all),
         };
         let Some(r) = changed else { return Ok(()) };
-        self.put(s.win, &s.canvas, r)?;
+        // A copy of the whole window is only needed when there is none of its size.
+        match &s.shown {
+            Some(old) if (old.w, old.h) == (s.canvas.w, s.canvas.h) => self.present_part(s, r)?,
+            _ => {
+                self.put(s.win, &s.canvas, r)?;
+                s.shown = Some(s.canvas.clone());
+            }
+        }
         self.conn.flush()?;
-        s.shown = Some(s.canvas.clone());
         Ok(())
     }
 
