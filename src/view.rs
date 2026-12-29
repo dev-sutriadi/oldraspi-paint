@@ -369,6 +369,13 @@ pub fn draw_palette(c: &mut Canvas, l: &Layout, palette: &[u32; 28], fg: u32, bg
     }
 }
 
+/// Where the tools and the colours are.
+pub fn panels(c: &Canvas) -> [Rect; 2] {
+    let bottom = (c.h - STATUS_H - COLORS_H).max(MENU_H);
+    let whole = Rect::new(0, 0, c.w, c.h);
+    [Rect::new(0, MENU_H, TOOLBOX_W, bottom - MENU_H), Rect::new(0, bottom, c.w, COLORS_H)].map(|r| intersect(r, whole))
+}
+
 pub fn draw_status(c: &mut Canvas, f: &mut Fonts, hint: &str, cells: [&str; 4]) -> Rect {
     let y = c.h - STATUS_H;
     c.fill(Rect::new(0, y, c.w, STATUS_H), FACE);
